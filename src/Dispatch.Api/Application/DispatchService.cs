@@ -9,7 +9,7 @@ namespace Dispatch.Application;
 public sealed class DispatchService(DispatchStore store, MailSettings mail)
 {
     private static readonly HashSet<string> Reads = ["list_contacts", "list_groups", "list_campaigns", "list_threads", "get_context", "get_thread_messages", "list_drafts", "campaign_preview", "campaign_status"];
-    private static readonly HashSet<string> AgentWrites = ["upsert_contact", "save_group", "create_campaign", "prepare_campaign", "save_draft"];
+    private static readonly HashSet<string> AgentWrites = ["upsert_contact", "upsert_contacts", "save_group", "create_campaign", "prepare_campaign", "save_draft", "create_drafts"];
     public static object Catalog => new {
         reads = Reads.Order().ToArray(), preparation = AgentWrites.Order().ToArray(),
         policy = "Agent connections are workspace-scoped. They cannot approve, send, release campaigns, change contact permission, access credentials, or enable a live provider. Imported research is a summary with source pointers, not a research corpus."
@@ -17,6 +17,7 @@ public sealed class DispatchService(DispatchStore store, MailSettings mail)
 
     public object Execute(string workspaceId, string operation, JsonElement input, Access access)
     {
+        if (input.ValueKind != JsonValueKind.Object) throw new DomainError("Input must be a JSON object.");
         if (!access.Owner && workspaceId != access.WorkspaceId) throw new DomainError("This connection does not have access to that workspace.", 403);
         if (Reads.Contains(operation)) return Read(store.Read(workspaceId), operation, input);
         if (operation == "snapshot")
@@ -24,20 +25,23 @@ public sealed class DispatchService(DispatchStore store, MailSettings mail)
             Owner(access); return store.Read(workspaceId);
         }
         if (!access.Owner && (!access.CanWrite || !AgentWrites.Contains(operation))) throw new DomainError("This operation requires the owner in the DISPATCH UI.", 403);
-        return store.Update(workspaceId, w => Mutate(w, operation, input, access));
+        var result = store.Update(workspaceId, w => Mutate(w, operation, input, access));
+        if (operation == "retry_reply") store.Set("ai-paused", "");
+        return result;
     }
     public static void Owner(Access access) { if (!access.Owner) throw new DomainError("Owner approval is required.", 403); }
     private static object Read(Workspace w, string op, JsonElement p)
     {
         var contactId = Rules.Text(p, "contactId");
+        var offset = Rules.Offset(p);
         return op switch {
-            "list_contacts" => w.Contacts.Where(c => contactId.Length == 0 || c.Id == contactId).Select(c => new { c.Id, c.Version, c.Name, c.Email, c.Language, c.Region, c.Tags, c.Genres, c.ContactBasis, c.Suppressed, c.Summary, c.Sources }).Take(200).ToArray(),
-            "list_groups" => w.Groups,
-            "list_campaigns" => w.Campaigns,
-            "list_threads" => w.Threads.Where(t => contactId.Length == 0 || t.ContactId == contactId).OrderByDescending(t => t.UpdatedAt).Take(100).ToArray(),
-            "list_drafts" => w.Drafts.Where(d => contactId.Length == 0 || d.ContactId == contactId).TakeLast(100).ToArray(),
+            "list_contacts" => w.Contacts.Where(c => contactId.Length == 0 || c.Id == contactId).Select(c => new { c.Id, c.Version, c.Name, c.Email, c.Language, c.Region, c.Tags, c.Genres, c.ContactBasis, c.Suppressed, c.Summary, c.RelationshipNotes, c.Sources }).Skip(offset).Take(200).ToArray(),
+            "list_groups" => w.Groups.Skip(offset).Take(200).ToArray(),
+            "list_campaigns" => w.Campaigns.Skip(offset).Take(200).ToArray(),
+            "list_threads" => w.Threads.Where(t => contactId.Length == 0 || t.ContactId == contactId).OrderByDescending(t => t.UpdatedAt).Skip(offset).Take(100).ToArray(),
+            "list_drafts" => w.Drafts.Where(d => contactId.Length == 0 || d.ContactId == contactId).Reverse().Skip(offset).Take(100).ToArray(),
             "get_context" => Context(w, Rules.Required(p, "threadId")),
-            "get_thread_messages" => Messages(w, Rules.Required(p, "threadId"), p.TryGetProperty("offset", out var offset) && offset.TryGetInt32(out var n) ? n : 0),
+            "get_thread_messages" => Messages(w, Rules.Required(p, "threadId"), offset),
             "campaign_preview" => Preview(w, Rules.Find(w.Campaigns, Rules.Required(p, "campaignId"))),
             "campaign_status" => Status(w, Rules.Required(p, "campaignId")),
             _ => throw new DomainError("Unknown operation.")
@@ -47,16 +51,20 @@ public sealed class DispatchService(DispatchStore store, MailSettings mail)
     {
         object result = op switch {
             "upsert_contact" => UpsertContact(w, p, a),
+            "upsert_contacts" => Batch(p, item => UpsertContact(w, item, a)),
             "save_group" => SaveGroup(w, p),
             "create_campaign" => CreateCampaign(w, p),
             "prepare_campaign" => Prepare(w, p),
             "save_draft" => SaveDraft(w, p),
+            "create_drafts" => Batch(p, item => SaveDraft(w, item)),
             "approve_draft" => Approve(w, p, a),
+            "approve_drafts" => Batch(p, item => Approve(w, item, a)),
             "queue_drafts" => Queue(w, p, a),
             "cancel_draft" => Cancel(w, p, a),
             "set_contact_policy" => ContactPolicy(w, p, a),
             "save_workspace" => SaveWorkspace(w, p, a),
             "simulate_inbound" => Simulate(w, p, a),
+            "import_quarantined" => ImportQuarantined(w, p, a),
             "retry_reply" => RetryReply(w, p, a),
             _ => throw new DomainError("Unknown operation.", 404)
         };
@@ -64,7 +72,14 @@ public sealed class DispatchService(DispatchStore store, MailSettings mail)
     }
     private static object SaveWorkspace(Workspace w, JsonElement p, Access a)
     {
-        Owner(a); w.Name = Rules.Required(p, "name", 120); w.Instructions = Rules.Text(p, "instructions", 6000); return new { w.Id, w.Name };
+        Owner(a); w.Name = Rules.Required(p, "name", 120); var instructions = Rules.Text(p, "instructions", 6000);
+        if (instructions != w.Instructions) foreach (var draft in w.Drafts) Rules.Invalidate(w, draft);
+        w.Instructions = instructions; return new { w.Id, w.Name };
+    }
+    private static object Batch<T>(JsonElement p, Func<JsonElement, T> action)
+    {
+        if (!p.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array || items.GetArrayLength() is < 1 or > 200) throw new DomainError("Provide 1–200 items. The batch succeeds or fails together.");
+        return items.EnumerateArray().Select(item => item.ValueKind == JsonValueKind.Object ? action(item) : throw new DomainError("Each item must be a JSON object.")).ToArray();
     }
     private static Contact UpsertContact(Workspace w, JsonElement p, Access a)
     {
@@ -150,7 +165,7 @@ public sealed class DispatchService(DispatchStore store, MailSettings mail)
         {
             d = Rules.Find(w.Drafts, id); Rules.Version(d, p);
             if (d.State is "Sent" or "Captured" or "Sending" or "Unknown") throw new DomainError("This draft cannot be edited. Start a new reply.", 409);
-            Rules.Invalidate(w, d); d.Version++;
+            Rules.Invalidate(w, d); d.State = "Draft"; d.Version++;
         }
         else
         {
@@ -159,8 +174,9 @@ public sealed class DispatchService(DispatchStore store, MailSettings mail)
             {
                 var contact = Rules.Find(w.Contacts, Rules.Required(p, "contactId"));
                 var parentId = Rules.Text(p, "parentThreadId");
-                if (parentId.Length > 0 && Rules.Find(w.Threads, parentId).ContactId != contact.Id) throw new DomainError("A conversation branch must belong to the same contact.");
-                t = new() { ContactId = contact.Id, Subject = Rules.Header(Rules.Required(p, "subject", 300)), ParentThreadId = parentId.Length > 0 ? parentId : null }; w.Threads.Add(t);
+                var parent = parentId.Length > 0 ? Rules.Find(w.Threads, parentId) : null;
+                if (parent is not null && parent.ContactId != contact.Id) throw new DomainError("A conversation branch must belong to the same contact.");
+                t = new() { ContactId = contact.Id, Subject = Rules.Header(Rules.Required(p, "subject", 300)), ParentThreadId = parent?.Id, CampaignId = parent?.CampaignId }; w.Threads.Add(t);
             }
             else t = Rules.Find(w.Threads, threadId);
             d = new() { ThreadId = t.Id, ContactId = t.ContactId, CampaignId = t.CampaignId }; w.Drafts.Add(d);
@@ -168,7 +184,12 @@ public sealed class DispatchService(DispatchStore store, MailSettings mail)
         var thread = Rules.Find(w.Threads, d.ThreadId); var recipient = Rules.Find(w.Contacts, thread.ContactId);
         d.To = recipient.Email; d.Subject = Rules.Header(Rules.Required(p, "subject", 300)); d.Body = Rules.Required(p, "body", 30000);
         d.ContextVersion = thread.Version;
-        d.NotBefore = p.TryGetProperty("notBefore", out var date) && date.ValueKind == JsonValueKind.String && date.TryGetDateTimeOffset(out var at) ? at.ToUniversalTime() : null;
+        d.NotBefore = null;
+        if (p.TryGetProperty("notBefore", out var date) && date.ValueKind != JsonValueKind.Null)
+        {
+            if (date.ValueKind != JsonValueKind.String || !date.TryGetDateTimeOffset(out var at)) throw new DomainError("notBefore must be an ISO-8601 timestamp or null.");
+            d.NotBefore = at.ToUniversalTime();
+        }
         if (d.NotBefore > DateTimeOffset.UtcNow.AddYears(1)) throw new DomainError("Schedule within the next year.");
         return d;
     }
@@ -179,7 +200,8 @@ public sealed class DispatchService(DispatchStore store, MailSettings mail)
         var c = Rules.Find(w.Contacts, d.ContactId); var t = Rules.Find(w.Threads, d.ThreadId);
         if (!Rules.Eligible(c)) throw new DomainError("This contact is suppressed or lacks a reviewed contact basis.");
         if (d.To != c.Email || d.ContextVersion != t.Version) throw new DomainError("The recipient or conversation changed. Edit and review the draft again.", 409);
-        if (d.Body.Length == 0 || d.Body.Contains("{{")) throw new DomainError("Complete the draft before approval.");
+        if (d.Body.Length == 0 || d.Body.Contains("{{") || d.Subject.Contains("{{")) throw new DomainError("Complete the draft before approval.");
+        if (mail.LiveSending && d.Body.Contains("[DEMO DRAFT", StringComparison.Ordinal)) throw new DomainError("Replace the demo placeholder before approving real delivery.");
         d.ApprovedHash = Rules.ApprovalHash(d, c, t, mail.Identity); d.ApprovedBy = a.Actor;
         d.ApprovedAt = DateTimeOffset.UtcNow; d.State = "Approved"; return d;
     }
@@ -248,7 +270,16 @@ public sealed class DispatchService(DispatchStore store, MailSettings mail)
     private static ReplyJob RetryReply(Workspace w, JsonElement p, Access a)
     {
         Owner(a); var t = Rules.Find(w.Threads, Rules.Required(p, "threadId"));
+        var latest = w.Messages.Where(m => m.ThreadId == t.Id).OrderBy(m => m.At).LastOrDefault();
+        if (Rules.Find(w.Contacts, t.ContactId).Suppressed || latest is null || latest.Direction != "Inbound" || latest.Automatic) throw new DomainError("A reply can be generated only for a non-automatic incoming message from an unsuppressed contact.");
         if (w.ReplyJobs.Any(j => j.ThreadId == t.Id && j.State is "Pending" or "Running")) throw new DomainError("A reply draft is already being prepared.", 409);
         var job = new ReplyJob { ThreadId = t.Id, ContextVersion = t.Version }; w.ReplyJobs.Add(job); return job;
+    }
+    private static object ImportQuarantined(Workspace w, JsonElement p, Access a)
+    {
+        Owner(a); var item = Rules.Find(w.Quarantine, Rules.Required(p, "id")); Rules.Version(item, p);
+        if (!w.Contacts.Any(c => c.Email == item.From)) throw new DomainError("Create or verify a contact with this sender's email address first.");
+        w.Quarantine.Remove(item);
+        return InboxRouting.Receive(w, item);
     }
 }

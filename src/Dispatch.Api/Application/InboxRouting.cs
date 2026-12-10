@@ -7,7 +7,7 @@ public static class InboxRouting
     public static object Receive(Workspace w, InboxItem item)
     {
         if (w.Messages.Any(m => m.Direction == "Inbound" && m.MessageId == item.MessageId && m.From == item.From) ||
-            w.Quarantine.Any(q => q.ExternalId == item.ExternalId)) return new { duplicate = true };
+            w.Quarantine.Any(q => q.ExternalId == item.ExternalId || q.MessageId == item.MessageId && q.From == item.From)) return new { duplicate = true };
         var contact = w.Contacts.SingleOrDefault(c => c.Email == item.From.ToLowerInvariant());
         if (contact is null) return Quarantine(w, item, "Unknown sender. Add or verify a contact before importing this message into a relationship.");
         var references = item.References.Append(item.InReplyTo ?? "").Where(x => x.Length > 0).ToArray();
@@ -24,7 +24,7 @@ public static class InboxRouting
         foreach (var draft in w.Drafts.Where(d => d.ContactId == contact.Id)) Rules.Invalidate(w, draft);
         foreach (var job in w.ReplyJobs.Where(j => j.ThreadId == thread.Id && j.State == "Pending")) job.State = "Superseded";
         var firstLine = item.Body.Split('\n')[0].Trim().TrimEnd('.', '!').ToLowerInvariant();
-        var optOut = firstLine is "unsubscribe" or "remove me" or "stop emailing me" or "do not contact me";
+        var optOut = firstLine is "unsubscribe" or "unsubscribe me" or "please unsubscribe me" or "remove me" or "please remove me" or "remove me from your list" or "please remove me from your list" or "stop emailing me" or "please stop emailing me" or "do not contact me" or "please do not contact me";
         if (optOut) { contact.Suppressed = true; contact.Version++; }
         if (!item.Automatic && !contact.Suppressed)
             w.ReplyJobs.Add(new() { ThreadId = thread.Id, ContextVersion = thread.Version });

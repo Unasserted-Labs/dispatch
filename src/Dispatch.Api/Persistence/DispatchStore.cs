@@ -55,9 +55,9 @@ public sealed class DispatchStore : IDisposable
     {
         lock (_gate) { using var db = Open(); return Read(db, id); }
     }
-    private static Workspace Read(SqliteConnection db, string id)
+    private static Workspace Read(SqliteConnection db, string id, SqliteTransaction? transaction = null)
     {
-        using var cmd = db.CreateCommand(); cmd.CommandText = "SELECT document FROM workspaces WHERE id=$id"; cmd.Parameters.AddWithValue("$id", id);
+        using var cmd = db.CreateCommand(); cmd.Transaction = transaction; cmd.CommandText = "SELECT document FROM workspaces WHERE id=$id"; cmd.Parameters.AddWithValue("$id", id);
         var raw = cmd.ExecuteScalar() as string ?? throw new DomainError("Workspace not found.", 404);
         var state = JsonSerializer.Deserialize<Workspace>(raw, Json) ?? throw new InvalidDataException("Invalid workspace data.");
         if (state.SchemaVersion != 1) throw new InvalidDataException("This workspace needs a newer DISPATCH version.");
@@ -68,13 +68,13 @@ public sealed class DispatchStore : IDisposable
         lock (_gate)
         {
             using var db = Open(); using var tx = db.BeginTransaction();
-            var w = Read(db, id); var result = change(w); w.Revision++;
-            Write(db, w); tx.Commit(); return result;
+            var w = Read(db, id, tx); var result = change(w); w.Revision++;
+            Write(db, w, tx); tx.Commit(); return result;
         }
     }
-    private static void Write(SqliteConnection db, Workspace w)
+    private static void Write(SqliteConnection db, Workspace w, SqliteTransaction? transaction = null)
     {
-        using var cmd = db.CreateCommand();
+        using var cmd = db.CreateCommand(); cmd.Transaction = transaction;
         cmd.CommandText = "INSERT INTO workspaces(id,name,revision,document) VALUES($id,$name,$revision,$document) ON CONFLICT(id) DO UPDATE SET name=$name,revision=$revision,document=$document";
         cmd.Parameters.AddWithValue("$id", w.Id); cmd.Parameters.AddWithValue("$name", w.Name);
         cmd.Parameters.AddWithValue("$revision", w.Revision); cmd.Parameters.AddWithValue("$document", JsonSerializer.Serialize(w, Json)); cmd.ExecuteNonQuery();

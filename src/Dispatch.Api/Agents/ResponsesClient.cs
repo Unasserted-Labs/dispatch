@@ -21,7 +21,18 @@ public sealed class ResponsesClient(HttpClient http, Func<CancellationToken,Task
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await credential(cancellationToken));
         request.Content = new StringContent(json, Encoding.UTF8, "application/json");
         using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-        if (!response.IsSuccessStatusCode) throw new DomainError($"AI request failed with HTTP {(int)response.StatusCode}. Drafting is paused; no automatic retry or billing fallback was attempted.", 502);
+        var requestId = response.Headers.TryGetValues("x-request-id", out var ids) ? SafeCode(ids.FirstOrDefault()) : null;
+        if (!response.IsSuccessStatusCode)
+        {
+            string? code = null;
+            try
+            {
+                using var failure = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+                code = ErrorCode(failure.RootElement);
+            }
+            catch (JsonException) { }
+            throw Failure($"HTTP {(int)response.StatusCode}", code, requestId);
+        }
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken); using var reader = new StreamReader(stream);
         var text = new StringBuilder(); var eventData = new StringBuilder(); var complete = false; string? responseId = null;
         while (await reader.ReadLineAsync(cancellationToken) is { } line)
@@ -34,7 +45,8 @@ public sealed class ResponsesClient(HttpClient http, Func<CancellationToken,Task
             var type = root.TryGetProperty("type", out var kind) ? kind.GetString() : "";
             if (type == "response.output_text.delta" && root.TryGetProperty("delta", out var delta)) text.Append(delta.GetString());
             if (text.Length > 30000) throw new DomainError("The generated reply exceeded the v0 output limit.", 502);
-            if (type is "response.failed" or "response.incomplete" or "error") throw new DomainError("The model did not finish successfully. No reply was saved.", 502);
+            if (type is "response.failed" or "response.incomplete" or "error")
+                throw Failure(type, ErrorCode(root.TryGetProperty("response", out var failed) ? failed : root), requestId);
             if (type == "response.completed")
             {
                 var result = root.GetProperty("response");
@@ -58,4 +70,22 @@ public sealed class ResponsesClient(HttpClient http, Func<CancellationToken,Task
     }
     public object? GetService(Type serviceType, object? serviceKey = null) => serviceKey is null && serviceType.IsInstanceOfType(this) ? this : null;
     public void Dispose() { }
+    private static string? SafeCode(string? value) => value is { Length: > 0 and <= 120 } && value.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-') ? value : null;
+    private static string? ErrorCode(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object) return null;
+        var source = root.TryGetProperty("error", out var error) ? error : root;
+        if (source.ValueKind == JsonValueKind.String) return SafeCode(source.GetString());
+        if (source.ValueKind == JsonValueKind.Object && source.TryGetProperty("code", out var code) && code.ValueKind == JsonValueKind.String) return SafeCode(code.GetString());
+        return null;
+    }
+    private static DomainError Failure(string status, string? code, string? requestId)
+    {
+        var detail = code switch {
+            "insufficient_quota" or "rate_limit_exceeded" or "usage_limit_reached" => "Check this provider's usage allowance before resuming.",
+            "invalid_api_key" or "invalid_token" or "token_expired" => "Reconnect the selected account or update its API key.",
+            _ => "Check the selected account and model in Settings before resuming."
+        };
+        return new DomainError($"AI request did not complete ({status}{(code is null ? "" : "; " + code)}). {detail} No draft, automatic retry or billing fallback was attempted.{(requestId is null ? "" : " Request ID: " + requestId)}", 502);
+    }
 }

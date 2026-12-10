@@ -9,6 +9,7 @@ public static class Rules
 {
     public static string Text(JsonElement input, string name, int max = 500, string fallback = "")
     {
+        if (input.ValueKind != JsonValueKind.Object) throw new DomainError("Input must be a JSON object.");
         if (!input.TryGetProperty(name, out var v) || v.ValueKind == JsonValueKind.Null) return fallback;
         if (v.ValueKind != JsonValueKind.String) throw new DomainError($"{name} must be text.");
         var text = v.GetString()!.Trim();
@@ -21,7 +22,7 @@ public static class Rules
     }
     public static string Header(string text)
     {
-        if (text.Contains('\r') || text.Contains('\n')) throw new DomainError("Email headers cannot contain line breaks.");
+        if (text.Any(char.IsControl)) throw new DomainError("Email headers cannot contain control characters.");
         return text;
     }
     public static string Email(string value)
@@ -37,10 +38,20 @@ public static class Rules
         return v.EnumerateArray().Select(x => x.ValueKind == JsonValueKind.String ? x.GetString()!.Trim() : throw new DomainError($"{name} must contain strings."))
             .Select(x => x.Length <= maxLength ? x : throw new DomainError($"An item in {name} is too long.")).Where(x => x.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
     }
-    public static bool Flag(JsonElement input, string name, bool fallback = false) => input.TryGetProperty(name, out var v) && v.ValueKind is JsonValueKind.True or JsonValueKind.False ? v.GetBoolean() : fallback;
+    public static bool Flag(JsonElement input, string name, bool fallback = false)
+    {
+        if (input.ValueKind != JsonValueKind.Object) throw new DomainError("Input must be a JSON object.");
+        if (!input.TryGetProperty(name, out var v)) return fallback;
+        return v.ValueKind is JsonValueKind.True or JsonValueKind.False ? v.GetBoolean() : throw new DomainError($"{name} must be true or false.");
+    }
+    public static int Offset(JsonElement input)
+    {
+        if (!input.TryGetProperty("offset", out var v)) return 0;
+        return v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var offset) && offset >= 0 ? offset : throw new DomainError("Offset must be a nonnegative integer.");
+    }
     public static void Version(Record value, JsonElement input)
     {
-        if (!input.TryGetProperty("version", out var v) || !v.TryGetInt32(out var expected) || expected != value.Version) throw new DomainError("This item changed. Refresh and review its latest version.", 409);
+        if (!input.TryGetProperty("version", out var v) || v.ValueKind != JsonValueKind.Number || !v.TryGetInt32(out var expected) || expected != value.Version) throw new DomainError("This item changed. Refresh and review its latest version.", 409);
     }
     public static T Find<T>(IEnumerable<T> values, string id) where T : Record => values.SingleOrDefault(x => x.Id == id) ?? throw new DomainError("Item not found in this workspace.", 404);
     public static bool Eligible(Contact c) => !c.Suppressed && c.ContactBasis is "Invited" or "OptedIn" or "ExistingRelationship";
@@ -55,7 +66,7 @@ public static class Rules
     public static void Invalidate(Workspace w, Draft d)
     {
         foreach (var delivery in w.Deliveries.Where(x => x.DraftId == d.Id && x.State == "Queued")) { delivery.State = "Cancelled"; delivery.Detail = "Approval or context changed."; }
-        if (d.State is "Sent" or "Captured" or "Sending" or "Unknown") return;
+        if (d.State is "Sent" or "Captured" or "Sending" or "Unknown" or "Cancelled") return;
         d.State = "Draft"; d.ApprovedHash = null; d.ApprovedAt = null; d.ApprovedBy = null;
     }
     public static void Audit(Workspace w, string actor, string action, string id) => w.Audit.Add(new(DateTimeOffset.UtcNow, actor, action, id));

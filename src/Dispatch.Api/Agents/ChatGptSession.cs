@@ -15,7 +15,7 @@ using Microsoft.IdentityModel.Tokens;
 namespace Dispatch.Agents;
 
 internal sealed record SavedAuth(string ClientId, string Subject, string? Email, string? AccessToken, string? RefreshToken, string[] Scopes, DateTimeOffset ExpiresAt);
-internal sealed record AuthAttempt(string State, string Nonce, string Verifier, string? ClientId, string? Subject, DateTimeOffset ExpiresAt);
+internal sealed record AuthAttempt(string State, string Nonce, string Verifier, string? ClientId, string? Subject, DateTimeOffset ExpiresAt, int Generation);
 
 /// <summary>Official public-client Sign in with ChatGPT. No Codex cookies, private endpoints, or API-billing fallback.</summary>
 public sealed class ChatGptSession
@@ -31,6 +31,7 @@ public sealed class ChatGptSession
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly string _hostId;
     private SavedAuth? _auth;
+    private int _generation;
     private CancellationTokenSource _lifetime = new();
     public CancellationToken Lifetime => _lifetime.Token;
     public string Callback { get; }
@@ -58,7 +59,7 @@ public sealed class ChatGptSession
         var state = Base64UrlEncoder.Encode(RandomNumberGenerator.GetBytes(32));
         var nonce = Base64UrlEncoder.Encode(RandomNumberGenerator.GetBytes(32));
         var verifier = Base64UrlEncoder.Encode(RandomNumberGenerator.GetBytes(64));
-        _attempts[state] = new(state, nonce, verifier, previous?.ClientId, previous?.Subject, DateTimeOffset.UtcNow.AddMinutes(10));
+        _attempts[state] = new(state, nonce, verifier, previous?.ClientId, previous?.Subject, DateTimeOffset.UtcNow.AddMinutes(10), Volatile.Read(ref _generation));
         var parameters = new Dictionary<string,string?> {
             ["client_id"] = previous?.ClientId ?? "dynamic_agent_client", ["ext_agent_host_id"] = _hostId,
             ["response_type"] = "code", ["redirect_uri"] = Callback,
@@ -67,6 +68,7 @@ public sealed class ChatGptSession
             ["code_challenge"] = Base64UrlEncoder.Encode(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)))
         };
         if (previous is null) parameters["agent_name_hint"] = "DISPATCH";
+        else if (previous.AccessToken is not null && !previous.Scopes.Contains(UsageScope)) parameters["prompt"] = "consent";
         response.Cookies.Append("dispatch-auth-state", state, new CookieOptions { HttpOnly = true, SameSite = SameSiteMode.Lax, MaxAge = TimeSpan.FromMinutes(10), Path = "/auth" });
         return new { url = QueryHelpers.AddQueryString(Issuer + "/api/accounts/authorize", parameters) };
     }
@@ -81,6 +83,7 @@ public sealed class ChatGptSession
         await _gate.WaitAsync(ct);
         try
         {
+            if (attempt.Generation != _generation) throw new DomainError("This sign-in was cancelled. Start again.", 401);
             using var tokens = await Exchange(new() { ["grant_type"] = "authorization_code", ["client_id"] = client, ["code"] = code,
                 ["code_verifier"] = attempt.Verifier, ["redirect_uri"] = Callback, ["resource"] = Resource }, ct);
             var discovery = await _oidc.GetConfigurationAsync(ct);
@@ -131,6 +134,7 @@ public sealed class ChatGptSession
         _lifetime.Cancel(); await _gate.WaitAsync(ct); var remoteRevoked = false;
         try
         {
+            Interlocked.Increment(ref _generation); _lifetime.Cancel();
             if (_auth?.RefreshToken is string refresh)
             {
                 try
@@ -154,7 +158,23 @@ public sealed class ChatGptSession
     private async Task<JsonDocument> Exchange(Dictionary<string,string> fields, CancellationToken ct)
     {
         using var response = await _http.PostAsync(Issuer + "/api/accounts/oauth/token", new FormUrlEncodedContent(fields), ct);
-        if (!response.IsSuccessStatusCode) throw new DomainError("ChatGPT authorization or refresh failed. Reconnect; no API billing fallback was attempted.", 401);
+        if (!response.IsSuccessStatusCode)
+        {
+            string? code = null;
+            try
+            {
+                using var failure = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+                if (failure.RootElement.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.String) code = error.GetString();
+            }
+            catch (JsonException) { }
+            var terminal = fields.GetValueOrDefault("grant_type") == "refresh_token" && code is "invalid_grant" or "invalid_client";
+            if (terminal && _auth is not null)
+            {
+                _auth = _auth with { AccessToken = null, RefreshToken = null, Scopes = [], ExpiresAt = DateTimeOffset.MinValue };
+                _lifetime.Cancel(); Save();
+            }
+            throw new DomainError(terminal ? "ChatGPT authorization expired or was revoked. Reconnect this account." : "ChatGPT authorization is temporarily unavailable or was rejected. Try connecting again; no API billing fallback was attempted.", terminal ? 401 : 502);
+        }
         return JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
     }
     private static SavedAuth FromToken(JsonElement token, string client, string subject, string? email, SavedAuth? prior)

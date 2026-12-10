@@ -113,10 +113,13 @@ public sealed class DispatchWorker(DispatchStore store, MailSettings mail, MailT
             try
             {
                 var settings = store.Get("app", new AppSettings());
-                var response = await writer.Write(store.Read(header.Id), candidate, settings, ct);
+                var context = store.Read(header.Id);
+                var contextHash = ContextHash(context, candidate.ThreadId);
+                var response = await writer.Write(context, candidate, settings, ct);
                 store.Update(header.Id, w => {
                     var job = Rules.Find(w.ReplyJobs, candidate.Id); var t = Rules.Find(w.Threads, job.ThreadId); var c = Rules.Find(w.Contacts, t.ContactId);
-                    if (t.Version != job.ContextVersion || c.Suppressed) { job.State = "Superseded"; job.Detail = "The conversation changed during generation; output was discarded."; return true; }
+                    if (t.Version != job.ContextVersion || c.Suppressed || contextHash != ContextHash(w, candidate.ThreadId) || settings != store.Get("app", new AppSettings()))
+                    { job.State = "Superseded"; job.Detail = "The contact, conversation, instructions or provider changed during generation; output was discarded."; return true; }
                     if (response.Body.StartsWith("[NO REPLY]", StringComparison.Ordinal)) { job.State = "NoReplySuggested"; job.Detail = response.Body[..Math.Min(response.Body.Length, 1000)]; return true; }
                     w.Drafts.Add(new() { ThreadId = t.Id, ContactId = c.Id, CampaignId = t.CampaignId, To = c.Email,
                         Subject = t.Subject.StartsWith("Re:", StringComparison.OrdinalIgnoreCase) ? t.Subject : "Re: " + t.Subject,
@@ -132,5 +135,12 @@ public sealed class DispatchWorker(DispatchStore store, MailSettings mail, MailT
             }
             return;
         }
+    }
+    private static string ContextHash(Workspace workspace, string threadId)
+    {
+        var thread = Rules.Find(workspace.Threads, threadId);
+        var contact = Rules.Find(workspace.Contacts, thread.ContactId);
+        var campaign = thread.CampaignId is null ? null : Rules.Find(workspace.Campaigns, thread.CampaignId);
+        return Rules.Hash(System.Text.Json.JsonSerializer.Serialize(new { workspace.Instructions, contact.Version, threadVersion = thread.Version, campaign }));
     }
 }

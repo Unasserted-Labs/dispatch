@@ -14,10 +14,10 @@
     <PackageReference Include="ModelContextProtocol" Version="2.4.1" />
     <PackageReference Include="MailKit" Version="4.18.2" />
   </ItemGroup>
-  <ItemGroup Condition="'$(DispatchStandalone)' == 'true'">
+  <ItemGroup Condition="'$(DispatchStandalone)' == 'true' Or '$(DispatchEmbedUi)' == 'true'">
     <EmbeddedResource Include="../Dispatch.Web/dist/**/*" LogicalName="DispatchUi/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
-  <Target Name="RequireUi" BeforeTargets="BeforeBuild" Condition="'$(DispatchStandalone)' == 'true'">
+  <Target Name="RequireUi" BeforeTargets="BeforeBuild" Condition="'$(DispatchStandalone)' == 'true' Or '$(DispatchEmbedUi)' == 'true'">
     <Error Condition="!Exists('../Dispatch.Web/dist/index.html')" Text="Build src/Dispatch.Web before publishing DISPATCH." />
   </Target>
 </Project>

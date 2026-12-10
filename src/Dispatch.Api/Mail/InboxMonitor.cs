@@ -37,7 +37,10 @@ public sealed class InboxMonitor(DispatchStore store, MailSettings settings)
             var externalId = key + ":" + cursor.Validity + ":" + summary.UniqueId.Id;
             if (summary.Size > 1024 * 1024)
             {
-                store.Update(workspaceId, w => { w.Quarantine.Add(new() { ExternalId = externalId, Subject = "Oversized incoming message", Reason = "Message exceeds the 1 MiB v0 limit; inspect it in your original mailbox. No body or attachment was downloaded." }); return true; });
+                store.Update(workspaceId, w => {
+                    if (!w.Quarantine.Any(q => q.ExternalId == externalId)) w.Quarantine.Add(new() { ExternalId = externalId, Subject = "Oversized incoming message", Reason = "Message exceeds the 1 MiB v0 limit; inspect it in your original mailbox. No body or attachment was downloaded." });
+                    return true;
+                });
             }
             else
             {
