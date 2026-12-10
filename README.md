@@ -59,7 +59,21 @@ aspire run
 
 Aspire 17 requires its CLI bundle, including when building the AppHost as part of the solution. The pinned CLI matches the AppHost packages. See the [official CLI installation guide](https://aspire.dev/get-started/install-cli) for prerequisites and installation options.
 
-The repository's `aspire.config.json` selects `src/Dispatch.AppHost`. You can also start it with `dotnet run --project src/Dispatch.AppHost` after installing the CLI. The AppHost starts the API on `127.0.0.1:5288` and Vite on `127.0.0.1:5174`. Wait for both resources before opening the private owner launch link. The regular local-run scripts do not require Aspire.
+The repository's `aspire.config.json` selects `src/Dispatch.AppHost`. In Visual Studio, select `Dispatch.AppHost` as the startup project and the `http` launch profile, just as in ATLAS. You can also start it with `dotnet run --project src/Dispatch.AppHost --launch-profile http` after installing the CLI.
+
+DISPATCH reserves its own development ports so it can run alongside ATLAS:
+
+| Resource | DISPATCH | ATLAS reference |
+| --- | --- | --- |
+| Aspire dashboard | 15889 | 15888 |
+| Aspire OTLP (gRPC) | 18989 | 18889 |
+| Aspire resource service | 18990 | 18890 |
+| API | 5288 | 5188 |
+| Vite | 5174 | 5173 |
+
+Open the dashboard at `http://localhost:15889`. Wait for the API and Vite resources to start, then use the private owner launch link (if the browser opened before Vite was ready, refresh it). The API and browser use `127.0.0.1`. The regular local-run scripts do not require Aspire.
+
+CI also launches the real AppHost and checks the dashboard, API, Vite proxy and local browser pairing, with isolated data and external mail disabled.
 
 For separate terminals, start Vite with `npm --prefix src/Dispatch.Web run dev`, and run the API with `Dispatch__UiOrigin=http://127.0.0.1:5174`. The Vite server proxies API and authentication requests to the local backend.
 

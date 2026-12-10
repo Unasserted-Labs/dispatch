@@ -14,6 +14,7 @@ using Microsoft.AspNetCore.StaticFiles;
 if (args.Contains("--mcp")) { await DispatchMcp.Run(args); return; }
 var noBrowser = args.Contains("--no-browser");
 var builder = WebApplication.CreateBuilder(args.Where(a => a != "--no-browser").ToArray());
+noBrowser |= builder.Configuration.GetValue<bool>("Dispatch:NoBrowser");
 builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning); // OAuth query strings and message bodies must not enter request logs.
 var port = builder.Configuration.GetValue("Dispatch:Port", 5288);
 if (port is < 1024 or > 65535) throw new InvalidOperationException("Choose a local port between 1024 and 65535.");
@@ -42,7 +43,10 @@ if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(launchFile, UnixFileMode.
 app.Use(async (ctx, next) => {
     try
     {
-        if (ctx.Request.Host.Host != "127.0.0.1") { ctx.Response.StatusCode = 400; return; }
+        // Aspire can probe its generated endpoint using localhost. Only the public health check accepts that host.
+        var localHealthProbe = ctx.Request.Host.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
+            && ctx.Request.Path == "/health" && (ctx.Request.Method is "GET" or "HEAD");
+        if (ctx.Request.Host.Host != "127.0.0.1" && !localHealthProbe) { ctx.Response.StatusCode = 400; return; }
         ctx.Response.Headers["X-Content-Type-Options"] = "nosniff";
         ctx.Response.Headers["Referrer-Policy"] = "no-referrer";
         ctx.Response.Headers["X-Frame-Options"] = "DENY";

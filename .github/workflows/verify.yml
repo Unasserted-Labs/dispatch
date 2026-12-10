@@ -53,6 +53,8 @@ jobs:
         run: npm install --global @microsoft/aspire-cli@17.0.1 --no-audit --no-fund
       - name: Build API and Aspire host
         run: dotnet build Dispatch.slnx -c Release -p:DispatchEmbedUi=true -m:1
+      - name: Exercise Aspire development launch
+        run: python tests/aspire-smoke.py
       - name: Exercise real API and workers
         env:
           DISPATCH_EXPECT_UI: '1'

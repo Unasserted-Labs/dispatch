@@ -1,7 +1,10 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
-const target = process.env.DISPATCH_API_URL || "http://127.0.0.1:5288";
+// Match ATLAS's service discovery pattern while preserving DISPATCH's strict loopback origin.
+const apiUrl = new URL(process.env.DISPATCH_API_URL || process.env["services__dispatch-api__http__0"] || process.env.services__dispatch_api__http__0 || "http://127.0.0.1:5288");
+if (apiUrl.hostname === "localhost") apiUrl.hostname = "127.0.0.1";
+const target = apiUrl.origin;
 export default defineConfig({
   plugins: [react()],
   resolve: { dedupe: ["react", "react-dom"] },
