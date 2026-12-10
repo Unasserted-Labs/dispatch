@@ -7,6 +7,7 @@ Set DISPATCH_EXPECT_UI=1 when testing a build with the embedded web app.
 """
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import email
 import email.policy
@@ -308,7 +309,7 @@ def run(app):
     app.action(workspace, "approve_draft", {"id": pending["id"], "version": pending["version"]})
     app.action(workspace, "queue_drafts", {"items": [{"id": pending["id"], "version": pending["version"]}]})
     app.stop()
-    with sqlite3.connect(app.data / "dispatch.db") as db:
+    with contextlib.closing(sqlite3.connect(app.data / "dispatch.db")) as db, db:
         row = db.execute("SELECT document FROM workspaces WHERE id=?", (workspace,)).fetchone()
         persisted = json.loads(row[0])
         interrupted = dict(next(d for d in persisted["drafts"] if d["id"] == pending["id"]), id="interrupted-draft", state="Sending")
