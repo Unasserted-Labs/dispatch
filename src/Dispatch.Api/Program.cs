@@ -112,10 +112,11 @@ app.MapPost("/agent/action", (JsonElement body, HttpContext ctx, LocalAccess acc
 var assembly = Assembly.GetExecutingAssembly();
 var embedded = assembly.GetManifestResourceNames().Where(n => n.StartsWith("DispatchUi/", StringComparison.Ordinal)).ToDictionary(n => n[11..].Replace('\\','/'), n => n, StringComparer.Ordinal);
 var contentTypes = new FileExtensionContentTypeProvider();
-app.MapFallback(async (HttpContext ctx) => {
+app.MapFallback("/{**path}", async (HttpContext ctx) => {
     if (ctx.Request.Path.StartsWithSegments("/api") || ctx.Request.Path.StartsWithSegments("/agent") || ctx.Request.Path.StartsWithSegments("/auth")) { ctx.Response.StatusCode = 404; return; }
     var path = ctx.Request.Path.Value?.TrimStart('/') ?? "";
-    if (!embedded.TryGetValue(path, out var resource) && !embedded.TryGetValue("index.html", out resource)) {
+    if (!embedded.TryGetValue(path, out var resource) && Path.HasExtension(path)) { ctx.Response.StatusCode = 404; return; }
+    if (resource is null && !embedded.TryGetValue("index.html", out resource)) {
         ctx.Response.ContentType = "text/plain"; await ctx.Response.WriteAsync("DISPATCH API is running. Start the React UI with npm run dev, or use a standalone build."); return;
     }
     if (!contentTypes.TryGetContentType(resource, out var type)) type = "application/octet-stream";

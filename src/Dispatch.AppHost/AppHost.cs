@@ -5,7 +5,7 @@ var api = builder.AddDotnetProject("dispatch-api", "../Dispatch.Api/Dispatch.Api
     .WithHttpEndpoint(port: 5288, targetPort: 5288, name: "http", isProxied: false)
     .WithHttpHealthCheck("/health");
 builder.AddViteApp("dispatch-web", "../Dispatch.Web")
-    .WithNpm(installCommand: "install")
+    .WithNpm(installCommand: "ci")
     .WithEndpoint("http", endpoint => endpoint.Port = 5174)
     .WithReference(api).WaitFor(api);
 builder.Build().Run();

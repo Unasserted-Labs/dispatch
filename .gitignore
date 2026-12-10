@@ -13,3 +13,6 @@ artifacts/
 !.env.example
 *.tsbuildinfo
 .DS_Store
+**/__pycache__/
+**/test-results/
+**/playwright-report/
