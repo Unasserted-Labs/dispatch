@@ -1,0 +1,15 @@
+**/bin/
+**/obj/
+**/node_modules/
+**/dist/
+**/data/
+artifacts/
+*.db
+*.db-shm
+*.db-wal
+*.user
+.env
+.env.*
+!.env.example
+*.tsbuildinfo
+.DS_Store

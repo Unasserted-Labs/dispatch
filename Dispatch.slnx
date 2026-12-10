@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="src/Dispatch.Api/Dispatch.Api.csproj" />
+  <Project Path="src/Dispatch.AppHost/Dispatch.AppHost.csproj" />
+</Solution>

@@ -1,0 +1,130 @@
+using System.Diagnostics;
+using System.Reflection;
+using System.Text.Json;
+using Dispatch.Agents;
+using Dispatch.Application;
+using Dispatch.Domain;
+using Dispatch.Integrations;
+using Dispatch.Mail;
+using Dispatch.Persistence;
+using Dispatch.Security;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.StaticFiles;
+
+if (args.Contains("--mcp")) { await DispatchMcp.Run(args); return; }
+var noBrowser = args.Contains("--no-browser");
+var builder = WebApplication.CreateBuilder(args.Where(a => a != "--no-browser").ToArray());
+builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning); // OAuth query strings and message bodies must not enter request logs.
+var port = builder.Configuration.GetValue("Dispatch:Port", 5288);
+if (port is < 1024 or > 65535) throw new InvalidOperationException("Choose a local port between 1024 and 65535.");
+var address = $"http://127.0.0.1:{port}";
+var uiOrigin = builder.Configuration["Dispatch:UiOrigin"] ?? address;
+builder.WebHost.UseUrls(address).ConfigureKestrel(o => o.Limits.MaxRequestBodySize = 1024 * 1024);
+var dataDirectory = builder.Configuration["Dispatch:DataDirectory"] ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Unasserted", "Dispatch");
+var store = new DispatchStore(dataDirectory); builder.Services.AddSingleton(store);
+var keyDirectory = Path.Combine(store.DataDirectory, "protection-keys"); Directory.CreateDirectory(keyDirectory);
+if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(keyDirectory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+builder.Services.AddDataProtection().SetApplicationName("Unasserted.Dispatch").PersistKeysToFileSystem(new DirectoryInfo(keyDirectory));
+builder.Services.AddHttpClient("openai", client => client.Timeout = TimeSpan.FromMinutes(2)).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+builder.Services.AddCors(o => o.AddDefaultPolicy(p => p.WithOrigins(uiOrigin).AllowAnyHeader().AllowAnyMethod().AllowCredentials()));
+builder.Services.AddSingleton<LocalAccess>(); builder.Services.AddSingleton<MailSettings>();
+builder.Services.AddSingleton<DispatchService>(); builder.Services.AddSingleton<ChatGptSession>();
+builder.Services.AddSingleton<ReplyWriter>(); builder.Services.AddSingleton<MailTransport>(); builder.Services.AddSingleton<InboxMonitor>();
+builder.Services.AddHostedService<DispatchWorker>();
+var app = builder.Build();
+app.Services.GetRequiredService<MailSettings>().Validate();
+if (store.List().Count == 0) store.Create("My workspace");
+var owner = app.Services.GetRequiredService<LocalAccess>();
+var launchUrl = uiOrigin.TrimEnd('/') + "/#pair=" + owner.Bootstrap;
+var launchFile = Path.Combine(store.DataDirectory, "owner-launch.txt"); File.WriteAllText(launchFile, launchUrl);
+if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(launchFile, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+
+app.Use(async (ctx, next) => {
+    try
+    {
+        if (ctx.Request.Host.Host != "127.0.0.1") { ctx.Response.StatusCode = 400; return; }
+        ctx.Response.Headers["X-Content-Type-Options"] = "nosniff";
+        ctx.Response.Headers["Referrer-Policy"] = "no-referrer";
+        ctx.Response.Headers["X-Frame-Options"] = "DENY";
+        ctx.Response.Headers["Cache-Control"] = "no-store";
+        ctx.Response.Headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'";
+        var origin = ctx.Request.Headers.Origin.ToString();
+        if (origin.Length > 0 && origin != uiOrigin && origin != address) throw new DomainError("Origin not allowed.", 403);
+        if (ctx.Request.Path.StartsWithSegments("/agent") && origin.Length > 0) throw new DomainError("Agent connections are not browser sessions.", 403);
+        if (ctx.Request.Method is not ("GET" or "HEAD" or "OPTIONS") && !ctx.Request.Path.StartsWithSegments("/agent") && ctx.Request.Headers["X-Dispatch-UI"] != "1") throw new DomainError("A same-origin UI request is required.", 403);
+        await next();
+    }
+    catch (DomainError error) { ctx.Response.StatusCode = error.Status; await ctx.Response.WriteAsJsonAsync(new { error = error.Message }); }
+    catch (JsonException) { ctx.Response.StatusCode = 400; await ctx.Response.WriteAsJsonAsync(new { error = "Invalid JSON request." }); }
+    catch (Exception error) when (!ctx.Response.HasStarted) {
+        app.Logger.LogError("Request failed ({Kind}). Sensitive request content was not logged.", error.GetType().Name);
+        ctx.Response.StatusCode = 500; await ctx.Response.WriteAsJsonAsync(new { error = "The operation failed. No partial workspace mutation was committed." });
+    }
+});
+app.UseCors();
+app.MapGet("/health", () => Results.Json(new { status = "ok", app = "DISPATCH", version = "0.1.0" }));
+app.MapPost("/session", (JsonElement body, HttpContext ctx, LocalAccess access) => {
+    access.Pair(Rules.Required(body, "token", 256), ctx.Response); File.Delete(launchFile); return Results.Ok(new { paired = true });
+});
+app.MapGet("/api/workspaces", (HttpContext ctx, LocalAccess access) => { access.Owner(ctx.Request); return Results.Json(store.List(), DispatchStore.Json); });
+app.MapPost("/api/workspaces", (JsonElement body, HttpContext ctx, LocalAccess access) => { access.Owner(ctx.Request); return Results.Json(store.Create(Rules.Required(body, "name", 120)), DispatchStore.Json); });
+app.MapPost("/api/action", (JsonElement body, HttpContext ctx, LocalAccess access, DispatchService service) => {
+    var actor = access.Owner(ctx.Request); var input = body.TryGetProperty("input", out var value) ? value : JsonSerializer.SerializeToElement(new { });
+    return Results.Json(service.Execute(Rules.Required(body, "workspaceId"), Rules.Required(body, "operation"), input, actor), DispatchStore.Json);
+});
+app.MapGet("/api/settings", (HttpContext ctx, LocalAccess access, MailSettings mail, ChatGptSession session) => {
+    access.Owner(ctx.Request); return Results.Json(new { app = store.Get("app", new AppSettings()), mail = mail.PublicStatus, chatGpt = session.Status,
+        aiPaused = store.Get("ai-paused", ""), mailStatus = store.Get("mail-status", "Inbox monitoring is off until explicitly configured."), grants = access.ListGrants(),
+        apiKeyConfigured = !string.IsNullOrEmpty(builder.Configuration["OpenAI:ApiKey"] ?? Environment.GetEnvironmentVariable("OPENAI_API_KEY")) }, DispatchStore.Json);
+});
+app.MapPut("/api/settings", (JsonElement body, HttpContext ctx, LocalAccess access) => {
+    access.Owner(ctx.Request);
+    if (store.List().Any(h => store.Read(h.Id).ReplyJobs.Any(j => j.State == "Running"))) throw new DomainError("Wait for active drafting to finish before changing providers.", 409);
+    var provider = Rules.Text(body, "aiProvider", 20, "Demo"); if (provider is not ("Demo" or "ChatGPT" or "OpenAI")) throw new DomainError("Unknown AI provider.");
+    var mailbox = Rules.Text(body, "mailboxWorkspace"); if (mailbox.Length > 0) store.Read(mailbox);
+    var settings = new AppSettings(provider, Rules.Text(body, "model", 160), mailbox); store.Set("app", settings); store.Set("ai-paused", ""); return Results.Json(settings, DispatchStore.Json);
+});
+app.MapPost("/api/connections", (JsonElement body, HttpContext ctx, LocalAccess access) => {
+    access.Owner(ctx.Request); return Results.Json(access.CreateGrant(Rules.Required(body, "workspaceId"), Rules.Required(body, "name", 120), Rules.Flag(body, "canWrite")), DispatchStore.Json);
+});
+app.MapDelete("/api/connections/{id}", (string id, HttpContext ctx, LocalAccess access) => { access.Owner(ctx.Request); access.Revoke(id); return Results.NoContent(); });
+app.MapPost("/auth/start", (JsonElement body, HttpContext ctx, LocalAccess access, ChatGptSession session) => {
+    access.Owner(ctx.Request); return Results.Json(session.Begin(ctx.Response, Rules.Flag(body, "switchAccount")), DispatchStore.Json);
+});
+app.MapGet("/auth/callback", async (HttpContext ctx, ChatGptSession session, CancellationToken ct) => {
+    await session.Complete(ctx.Request, ct); ctx.Response.Cookies.Delete("dispatch-auth-state", new CookieOptions { Path = "/auth" }); return Results.Redirect(session.UiUrl);
+});
+app.MapPost("/auth/disconnect", async (HttpContext ctx, LocalAccess access, ChatGptSession session, CancellationToken ct) => {
+    access.Owner(ctx.Request); return Results.Json(await session.Disconnect(ct), DispatchStore.Json);
+});
+app.MapGet("/api/models", async (HttpContext ctx, LocalAccess access, ChatGptSession session, CancellationToken ct) => { access.Owner(ctx.Request); return Results.Json(await session.Models(ct), DispatchStore.Json); });
+app.MapGet("/agent/catalog", (HttpContext ctx, LocalAccess access) => {
+    var grant = access.Agent(ctx.Request); var workspace = store.Read(grant.WorkspaceId!);
+    return Results.Json(new { workspace = new { workspace.Id, workspace.Name }, grant.CanWrite, catalog = DispatchService.Catalog, examples = ActionExamples.All }, DispatchStore.Json);
+});
+app.MapPost("/agent/action", (JsonElement body, HttpContext ctx, LocalAccess access, DispatchService service) => {
+    var grant = access.Agent(ctx.Request); var input = body.TryGetProperty("input", out var value) ? value : JsonSerializer.SerializeToElement(new { });
+    if (body.TryGetProperty("workspaceId", out var requested) && requested.GetString() != grant.WorkspaceId) throw new DomainError("This token is scoped to another workspace.", 403);
+    return Results.Json(service.Execute(grant.WorkspaceId!, Rules.Required(body, "operation"), input, grant), DispatchStore.Json);
+});
+
+// The standalone executable embeds the same React app. Development uses Vite; no second backend exists.
+var assembly = Assembly.GetExecutingAssembly();
+var embedded = assembly.GetManifestResourceNames().Where(n => n.StartsWith("DispatchUi/", StringComparison.Ordinal)).ToDictionary(n => n[11..].Replace('\\','/'), n => n, StringComparer.Ordinal);
+var contentTypes = new FileExtensionContentTypeProvider();
+app.MapFallback(async (HttpContext ctx) => {
+    if (ctx.Request.Path.StartsWithSegments("/api") || ctx.Request.Path.StartsWithSegments("/agent") || ctx.Request.Path.StartsWithSegments("/auth")) { ctx.Response.StatusCode = 404; return; }
+    var path = ctx.Request.Path.Value?.TrimStart('/') ?? "";
+    if (!embedded.TryGetValue(path, out var resource) && !embedded.TryGetValue("index.html", out resource)) {
+        ctx.Response.ContentType = "text/plain"; await ctx.Response.WriteAsync("DISPATCH API is running. Start the React UI with npm run dev, or use a standalone build."); return;
+    }
+    if (!contentTypes.TryGetContentType(resource, out var type)) type = "application/octet-stream";
+    ctx.Response.ContentType = type;
+    await using var stream = assembly.GetManifestResourceStream(resource)!; await stream.CopyToAsync(ctx.Response.Body, ctx.RequestAborted);
+});
+app.Lifetime.ApplicationStarted.Register(() => {
+    Console.WriteLine("DISPATCH_READY=" + address);
+    Console.WriteLine("Private browser launch link: " + launchFile);
+    if (!noBrowser) try { Process.Start(new ProcessStartInfo(launchUrl) { UseShellExecute = true }); } catch { app.Logger.LogWarning("Open the private owner-launch.txt link manually to pair the browser."); }
+});
+await app.RunAsync();
