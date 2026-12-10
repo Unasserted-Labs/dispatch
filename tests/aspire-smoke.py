@@ -7,6 +7,7 @@ from pathlib import Path
 import signal
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.error
@@ -19,6 +20,8 @@ WEB = "http://127.0.0.1:5174"
 
 
 def main():
+    # Windows CI may use cp1252 even though Aspire's diagnostics contain Unicode.
+    sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     with tempfile.TemporaryDirectory(prefix="dispatch-aspire-", ignore_cleanup_errors=True) as directory:
         data = Path(directory) / "data"
         log_path = Path(directory) / "apphost.log"
@@ -55,9 +58,12 @@ def main():
         with log_path.open("w", encoding="utf-8") as log:
             kwargs = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
             process = subprocess.Popen(
+                # Aspire 17 redirects dotnet run through its CLI, which runs the
+                # development (Debug) AppHost. Do not pass a Release/no-build
+                # combination; let the CLI build its normal development graph.
                 ["dotnet", "run", "--project", "src/Dispatch.AppHost/Dispatch.AppHost.csproj",
-                 "-c", "Release", "--no-build", "--launch-profile", "http"],
-                cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT, **kwargs)
+                 "--launch-profile", "http"],
+                cwd=ROOT, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, **kwargs)
             try:
                 wait_for(dashboard, "DISPATCH Aspire dashboard on 15889", process)
                 wait_for(lambda: health(API), "API on 5288", process)
@@ -77,7 +83,7 @@ def main():
                 print("PASS: Aspire dashboard, API, Vite proxy and owner pairing using the DISPATCH launch profile")
             except Exception:
                 log.flush()
-                print(log_path.read_text(errors="replace")[-18000:])
+                print(log_path.read_text(encoding="utf-8", errors="replace")[-24000:])
                 raise
             finally:
                 if os.name == "nt":
