@@ -1,0 +1,89 @@
+name: Verify DISPATCH
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Build, integration, and standalone (${{ matrix.runtime }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            runtime: linux-x64
+            executable: Dispatch
+          - os: windows-latest
+            runtime: win-x64
+            executable: Dispatch.exe
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      DOTNET_NOLOGO: true
+      DOTNET_CLI_TELEMETRY_OPTOUT: true
+      ASPIRE_CLI_TELEMETRY_OPTOUT: true
+      APPLICATIONINSIGHTS_STATSBEAT_DISABLED: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: src/Dispatch.Web/package-lock.json
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install frontend dependencies
+        run: npm --prefix src/Dispatch.Web ci --no-audit --no-fund
+      - name: Typecheck and build UI
+        run: npm --prefix src/Dispatch.Web run build
+      - name: Install Aspire CLI bundle
+        run: npm install --global @microsoft/aspire-cli@17.0.1 --no-audit --no-fund
+      - name: Build API and Aspire host
+        run: dotnet build Dispatch.slnx -c Release -p:DispatchEmbedUi=true -m:1
+      - name: Exercise Aspire development launch
+        env:
+          PYTHONUTF8: '1'
+        run: python tests/aspire-smoke.py
+      - name: Exercise real API and workers
+        env:
+          DISPATCH_EXPECT_UI: '1'
+        run: python tests/smoke.py
+      - name: Exercise browser workflows
+        if: runner.os == 'Linux'
+        run: |
+          npm --prefix tests/Dispatch.Browser ci --no-audit --no-fund
+          npm --prefix tests/Dispatch.Browser exec -- playwright install --with-deps chromium
+          npm --prefix tests/Dispatch.Browser test
+      - name: Publish standalone executable
+        run: dotnet publish src/Dispatch.Api/Dispatch.Api.csproj -c Release -r ${{ matrix.runtime }} -p:DispatchStandalone=true -o artifacts/${{ matrix.runtime }}
+      - name: Exercise packaged application
+        env:
+          DISPATCH_EXECUTABLE: artifacts/${{ matrix.runtime }}/${{ matrix.executable }}
+          DISPATCH_EXPECT_UI: '1'
+        run: python tests/smoke.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dispatch-${{ matrix.runtime }}
+          path: artifacts/${{ matrix.runtime }}/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: diagnostic-${{ matrix.runtime }}
+          path: |
+            tests/Dispatch.Browser/test-results/
+            tests/Dispatch.Browser/playwright-report/
+          if-no-files-found: ignore
