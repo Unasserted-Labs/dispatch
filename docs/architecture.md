@@ -1,12 +1,12 @@
 # Architecture
 
-DISPATCH v0 is a local modular monolith: one API process owns persistent workspace state, background work, and the delivery boundary. The UI and MCP bridge invoke the same application commands. External agents coordinate DISPATCH with other tools; DISPATCH has no dependency on ATLAS or its database.
+DISPATCH is a local modular monolith: one API process owns persistent workspace state, background work, and the delivery boundary. The UI and MCP bridge invoke the same application commands. External agents coordinate DISPATCH with other tools; DISPATCH has no dependency on ATLAS or its database.
 
 ## Code map
 
 | Path | Responsibility |
 |---|---|
-| `src/Dispatch.Api/Domain` | Workspace entities, validation, eligibility, group matching, versions, approval hashing. |
+| `src/Dispatch.Api/Domain` | Workspace entities, validation, eligibility, contact filters, versions, approval hashing. |
 | `src/Dispatch.Api/Application` | Shared command/read service, inbox routing, delivery and reply workers. |
 | `src/Dispatch.Api/Persistence` | SQLite workspace/settings storage and process ownership. |
 | `src/Dispatch.Api/Mail` | Mail configuration, local capture/SMTP transport, IMAP synchronization. |
@@ -14,8 +14,9 @@ DISPATCH v0 is a local modular monolith: one API process owns persistent workspa
 | `src/Dispatch.Api/Security` | Browser pairing and hashed, workspace-scoped agent grants. |
 | `src/Dispatch.Api/Integrations` | Stdio MCP bridge, operation discovery, and example payloads. |
 | `src/Dispatch.Web` | React/TypeScript application, API client, and Vite development server. |
-| `packages/ui` | Shared React primitives and visual tokens for the Unasserted application family. |
+| `packages/ui` | Local React primitives extracted from ATLAS; no external published package. |
 | `src/Dispatch.AppHost` | Aspire development orchestration. |
+| `src/Dispatch.ServiceDefaults` | ATLAS service-discovery, health, and OpenTelemetry conventions. |
 | `scripts` | Local launch and standalone publishing. |
 
 The logical modules currently share an API assembly. Splitting them into separate deployable services is unnecessary for this version.
@@ -30,7 +31,7 @@ The HTTP interfaces are:
 
 | Interface | Authentication and use |
 |---|---|
-| `GET /health` | Local health check. |
+| `GET /health`, `GET /alive` | Local health and liveness checks. |
 | `POST /session` | Consume the private bootstrap link and establish the owner browser session. |
 | `/api/workspaces`, `/api/action`, `/api/settings`, `/api/connections` | Paired owner browser. |
 | `/auth/start`, `/auth/callback`, `/auth/disconnect`, `/api/models` | ChatGPT connection lifecycle; initiation and management require the owner. |
@@ -40,27 +41,39 @@ Owner mutations require the `X-Dispatch-UI: 1` header. The server validates the 
 
 ## Data model and persistence
 
-Each workspace contains contacts, groups, campaigns, threads, messages, drafts, deliveries, quarantined inbox items, reply jobs, and an audit trail. Contacts are the durable relationship root. Threads belong to one contact and can optionally point to a parent thread belonging to that same contact. A thread can also belong to a campaign.
+Each workspace contains contacts, saved filters, campaign folders, contact review proposals, campaigns with explicit contact membership, threads, messages, drafts, deliveries, quarantined inbox items, reply jobs, and an audit trail. Legacy groups remain for compatibility. Contacts are the durable relationship root. Threads belong to one contact and can optionally point to a parent thread belonging to that same contact. A thread can also belong to a campaign.
 
 SQLite stores each workspace as a versioned JSON aggregate, plus application settings. A mutation loads a fresh aggregate and commits its updated state and queued work together in one transaction. A failed command or invalid batch does not retain partially changed workspace objects. An exclusive process lock prevents a second server from using the same directory.
 
 This is a deliberately small local storage model. It is not an indexed relational CRM schema and is not optimized for very large histories or concurrent server instances. Future storage changes should preserve command semantics and the atomic relationship between state and durable jobs.
 
+Workspace schema upgrades preserve original documents in SQLite before changing them. Unknown future schema versions are rejected. See [migration and repair](migration-and-campaign-repair.md) for how existing data and detached drafts are handled.
+
 Entity updates require their current `version`. A stale version produces a conflict rather than overwriting newer work. Workspace revisions identify overall mutations. Audit entries record actors, operation names, and affected identifiers; they are operational history, not a cryptographically tamper-evident ledger.
 
-## Contact eligibility and groups
+## Contact organization and review
 
-Contacts begin with an `Unknown` contact basis. The owner can review a basis of `Invited`, `OptedIn`, or `ExistingRelationship`, together with a note. Suppressed contacts and those without a reviewed basis cannot enter a prepared campaign or receive approved mail. Research agents can record evidence and sources but cannot grant permission or remove suppression.
+Tags are reusable contact properties. Combined language, region, tag, genre, and review-status filters select contacts; a saved filter is optional. Campaign membership stores explicit IDs and does not track later filter changes. Legacy group operations remain compatible and migrate to saved filters without deleting the source records.
 
-A group applies all configured region, language, tag, and genre filters. Comparisons are case-insensitive. An empty `contactIds` list makes the group dynamic; a populated list additionally restricts membership. Leave the other filters empty for a purely manual group. Each v0 campaign targets one group.
+Contact review separates address verification, recipient submission preferences, and the owner's outreach authorization. An agent can propose evidence and classification. Only the owner can accept or correct the proposal, authorize outreach, or clear suppression. A public business address with an unstated submission policy is representable without a false opt-in claim.
 
-Preparing a campaign resolves eligible contacts, snapshots their IDs, and creates one unapproved draft/thread per contact. Preparation is idempotent after the first successful preparation. Subsequent group changes do not expand that audience. The v0 limit is 200 recipients per campaign.
+Eligibility requires an approved owner decision and no blocking restriction or suppression. An invalid address or explicit no-pitches preference blocks delivery. Address verification remains a distinct fact; migration does not invent verification for old contacts. Individual evidence and exceptions remain intact during bulk review.
+
+## Campaign preparation
+
+A campaign can start with a name, instructions, and explicit contacts. Groups and templates are optional. Contacts awaiting review may be members and receive drafts; eligibility gates delivery readiness rather than organization and writing. Templates expand to one unapproved draft per member, and preparation is repeatable without replacing personalized drafts.
+
+Existing drafts can be explicitly attached by ID and version after checking their contact/thread relationship. Attachment does not rewrite content or create another message. Membership can change before release; released membership is protected. Folder and saved-filter changes do not alter an approved communication.
+
+The campaign status read combines recipient counts, draft and delivery states, per-contact blockers, replies, and actionable next steps. The UI exposes Overview, Review, Delivery, and Replies. Contact evidence and the draft are presented together while authorization and message approval remain separate decisions.
 
 ## Approval and delivery
 
 Preparation, approval, and release are separate transitions. Agent grants expose preparation only. The owner can approve reviewed drafts and release the selected versions to the durable queue.
 
-Approval hashes include the draft identity/version, recipient, subject/body, schedule, contact version, thread version, and transport identity. Editing a draft or contact invalidates applicable approval. The delivery worker rechecks eligibility and approval immediately before submission. Switching from local capture to SMTP changes transport identity and requires a new review.
+Approval hashes include the draft identity/version, recipient, subject/body, schedule, material contact policy version, thread version, and transport identity. Tags, saved filters, folders, and unrelated research or relationship notes do not invalidate approval. Recipient identity, restrictions, authorization, or withdrawn evidence do. The delivery worker rechecks eligibility and approval immediately before submission. Switching from local capture to SMTP changes transport identity and requires a new review.
+
+Preparation and content review do not require a sending provider. Capture remains the default local delivery transport. Real SMTP and IMAP are independently configured later.
 
 | State | Meaning |
 |---|---|

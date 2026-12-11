@@ -7,13 +7,15 @@ An external agent can prepare a correspondence campaign, then hand the reviewed 
 Start DISPATCH normally and pair the browser using its private launch link. Create/select a workspace, then create a named agent connection in Settings. Choose:
 
 - **Read-only** for inspection and reporting.
-- **Preparation access** for contact, group, campaign, and draft changes.
+- **Preparation access** for contact research, filters, campaign membership, and drafts.
 
 Keep the one-time connection token in the agent client's secret configuration. A grant belongs to exactly one workspace. The owner creates additional workspaces and grants in the UI; an agent cannot create or switch workspaces through an existing token. Revocation takes effect on subsequent API requests.
 
 ## 2. Configure the MCP client
 
-The stdio bridge connects to an already-running server. For a published Linux executable, a typical client configuration is:
+The stdio bridge connects to an already-running server. After creating a connection, copy the generated configuration from the dialog. It uses the executable/DLL and bound port of that running instance, including a custom port. Keep this configuration private because it includes the one-time grant token. Moving the application or changing its port requires updating the client configuration.
+
+For a published Linux executable, a typical client configuration is:
 
 ```json
 {
@@ -60,14 +62,26 @@ V0 accepts only loopback HTTP addresses with `127.0.0.1` for `DISPATCH_URL`. Do 
 
 Call `list_dispatch_actions` first. It returns the grant's workspace identity, whether it can write, the operation catalog, and example payloads.
 
-There are two MCP tools:
+Two general MCP tools cover the full operation catalog:
 
 | Tool | Arguments | Purpose |
 |---|---|---|
 | `list_dispatch_actions` | None | Discover the workspace, available actions, and examples. |
 | `perform_dispatch_action` | `operation`, `inputJson` | Execute a read or preparation action. `inputJson` is a string containing a JSON object. |
 
-A complete tool-argument example is:
+Seven typed tools expose the common preparation steps directly:
+
+| Tool | Purpose |
+|---|---|
+| `search_contacts` | Filter contacts with text, reusable tags, regions, languages, authorization status, and an optional saved filter. |
+| `propose_contact_review` | Record evidence and proposed findings for the owner's review. |
+| `add_campaign_contacts` | Add explicit candidates, including contacts awaiting review. |
+| `remove_campaign_contacts` | Remove candidates from an unreleased campaign while preserving their drafts and history. |
+| `upsert_campaign_drafts` | Prepare messages or attach exact existing draft versions without replacing their text. |
+| `get_campaign_status` | Read membership, drafts, blockers, delivery state, and next steps. |
+| `get_contact_context` | Read one contact's research, evidence, review history, and related work. |
+
+The typed tools use ordinary structured arguments from their MCP schemas. Advanced contact criteria such as address status, submission preference, genres, explicit contact IDs, and suppression are available through `perform_dispatch_action` with `search_contacts`. Owner contact decisions, message approval, and release remain UI-only operations. For the general tool, a complete argument example is:
 
 ```json
 {
@@ -95,27 +109,9 @@ Do not provide a different `workspaceId`; the server enforces the token's worksp
 
 ## 4. Import concise contact research
 
-Operation: `upsert_contact`
+Contacts can be imported, filtered, added to campaigns, and drafted before contact review or email-provider setup. Keep concise findings and source links in DISPATCH; retain the research corpus in ATLAS.
 
-```json
-{
-  "name": "Example creator",
-  "email": "creator@example.invalid",
-  "language": "ja",
-  "region": "Japan",
-  "tags": ["creator", "roguelite"],
-  "genres": ["action roguelite"],
-  "summary": "Relevant coverage was reviewed. The linked page describes their published submission preferences.",
-  "relationshipNotes": "No previous correspondence recorded.",
-  "sources": ["https://example.invalid/submission-preferences"]
-}
-```
-
-These are fictional example details. Use verified facts and source URLs in real work. Email addresses are deduplicated within the workspace. A new contact's basis remains `Unknown`: the owner reviews the permission, invitation, or relationship evidence before campaign preparation can include it.
-
-For an existing contact, first retrieve its current record with `list_contacts`, then send its `id` and `version` with the replacement profile fields. A stale version returns a conflict. Unspecified profile fields may reset to their defaults; preserve fields you intend to retain.
-
-For a batch, call `upsert_contacts` with:
+Use `upsert_contacts` for a batch of 1–200 profiles:
 
 ```json
 {
@@ -125,147 +121,180 @@ For a batch, call `upsert_contacts` with:
       "email": "creator@example.invalid",
       "language": "ja",
       "region": "Japan",
-      "tags": ["creator"],
-      "genres": ["action roguelite"],
-      "summary": "Compact research summary.",
-      "sources": ["https://example.invalid/submission-preferences"]
+      "tags": ["Content Creator", "YouTube", "Roguelite", "Tier A"],
+      "summary": "Covers independent roguelites. A professional address is published; no game-submission policy was found.",
+      "sources": ["https://example.invalid/contact"],
+      "relationshipNotes": "No prior correspondence."
     }
   ]
 }
 ```
 
-Batches accept 1–200 items and commit atomically. Any invalid item rolls back the entire batch. Smaller batches are preferable when profiles contain substantial notes or source lists.
+The example is fictional. Use verified facts in real work. Addresses are deduplicated within the workspace. Existing records require their current `id` and `version`; unspecified profile fields are preserved. Batch changes are atomic. A stale version returns a conflict rather than overwriting newer work.
 
-## 5. Create a reusable group
+The owner-review fields are not writable through an agent profile import. Agent-provided `outreachAuthorization`, suppression changes, or a purported contact basis cannot grant outreach authority.
 
-Operation: `save_group`
+## 5. Filter contacts and optionally save the selection criteria
+
+Tags describe reusable properties. Combine them with language, region, and review state through `search_contacts`:
 
 ```json
 {
-  "name": "Japanese roguelite creators",
-  "language": "ja",
-  "region": "Japan",
-  "tags": ["creator"],
-  "genres": ["action roguelite"],
-  "contactIds": []
+  "tagsAll": ["YouTube", "Roguelite"],
+  "languages": ["ja"],
+  "regions": ["Japan"],
+  "outreachAuthorizations": ["Unreviewed"],
+  "offset": 0,
+  "limit": 100
 }
 ```
 
-All configured filters are combined with AND. Every requested tag and genre must match. An empty `contactIds` array creates a dynamic group. To create a manual list, supply contact IDs and leave the other filters empty; combining IDs and filters further restricts membership.
+The result contains `items`, `total`, and `nextOffset`. All configured categories are combined with AND. `tagsAll` requires every tag, `tagsAny` requires at least one, and `tagsNone` excludes matching tags. Multiple languages or regions match any value within that category. Text `query`, genres, address statuses, recipient preferences, explicit contact IDs, and nullable `suppressed` are also supported.
 
-Updating a group requires its current `id` and `version`. Use the returned group ID in the next step. Each v0 campaign targets one group.
+Optionally call `save_filter` with the same criteria plus a `name`. Updates need `id` and `version`. A saved filter is a reusable query, not campaign membership. `search_contacts` can use a `filterId`, with explicitly supplied criteria overriding that saved query for the read.
 
-## 6. Create, preview, and prepare a campaign
+A campaign does not require a group or saved filter. Legacy `save_group` and `list_groups` operations remain available for older clients.
 
-Operation: `create_campaign`
+## 6. Propose factual contact review
+
+`propose_contact_review` captures an agent's findings against a specific contact version:
+
+```json
+{
+  "contactId": "CONTACT_ID",
+  "version": 1,
+  "addressStatus": "Verified",
+  "submissionPreference": "Unknown",
+  "submissionRestrictions": "",
+  "summary": "The official channel publishes this professional email. No explicit invitation to submit games was found.",
+  "evidence": [
+    {
+      "url": "https://example.invalid/contact",
+      "note": "Official professional contact page; submission preferences are unstated."
+    }
+  ]
+}
+```
+
+The `version` is the current contact version. Address status is `Unverified`, `Verified`, or `Invalid`; recipient preference is `Unknown`, `OpenToPitches`, `OptInOnly`, or `NoPitches`. A proposal does not change reviewed facts, owner authorization, suppression, or any message approval. Identical proposal retries are deduplicated.
+
+A public professional address and an explicit invitation are different facts. Do not describe a contact as opted in simply to make a record eligible. The owner can accept or correct the evidence and separately authorize relevant outreach in **Review contact**. Invalid addresses, suppression, `NoPitches`, and unmet `OptInOnly` requirements remain delivery blockers. Other written restrictions remain visible for review. A stale proposal must be reviewed against current facts.
+
+## 7. Create a campaign with explicit members
+
+`create_campaign` accepts a name and the selected contact IDs. Templates and instructions are optional:
 
 ```json
 {
   "name": "Example launch outreach",
-  "groupId": "GROUP_ID_FROM_PREVIOUS_RESULT",
-  "instructions": "Offer early access. Write in the contact's preferred language. Do not invent dates, promises, payment, or keys.",
-  "subjectTemplate": "An early invitation",
-  "bodyTemplate": "Hi {{name}},\n\nWe would like to invite you to try our project. This draft is waiting for review."
+  "instructions": "Offer early access. Personalize from the source evidence. Do not invent promises, payment, dates, or keys.",
+  "contactIds": ["CONTACT_ID"],
+  "subjectTemplate": "An early invitation for {{name}}",
+  "bodyTemplate": "Hi {{name}},\n\nWe would like to invite you to try our project. This message is waiting for review."
 }
 ```
 
-Templates support `{{name}}`, `{{language}}`, and `{{region}}`. Campaign instructions provide context for later replies; they do not cause an internal agent to generate or translate the initial campaign.
+Templates support `{{name}}`, `{{language}}`, and `{{region}}`. No internal research or translation run is started by creating a campaign.
 
-Inspect prospective recipients with `campaign_preview`:
+Use `add_campaign_contacts` or `remove_campaign_contacts` with `campaignId`, the current campaign `version`, and an explicit `contactIds` array. Membership is deduplicated and limited to 200 recipients. It remains editable before release. Removing a member preserves its contact, draft, and correspondence instead of deleting research or personalized work. Released audiences and protected history cannot be silently reassigned.
 
-```json
-{ "campaignId": "CAMPAIGN_ID_FROM_PREVIOUS_RESULT" }
-```
+Changing tags or saved filters does not expand a campaign. `campaign_preview` reports the explicit audience and outstanding eligibility decisions. `save_campaign` updates campaign metadata/templates with `id` and `version`; a folder move is organizational and does not revoke message approval.
 
-The preview reports eligibility and why a contact is excluded. Ask the owner to review unknown contact bases in DISPATCH. The agent cannot approve eligibility, remove suppression, or make a claim of permission on the owner's behalf.
+## 8. Prepare or attach drafts immediately
 
-Once the intended recipients are eligible, call `prepare_campaign` using the returned campaign version:
+Choose the appropriate preparation operation:
 
-```json
-{
-  "campaignId": "CAMPAIGN_ID_FROM_PREVIOUS_RESULT",
-  "version": 1
-}
-```
-
-This snapshots up to 200 eligible recipients and creates unapproved drafts. Repeating preparation does not duplicate enrollment. Subsequent group edits do not add recipients to a prepared campaign.
-
-## 7. Personalize the prepared drafts
-
-Use `list_drafts`, optionally filtered by `contactId`, to get the current IDs, thread IDs, and versions. An external agent can compose localized or personalized text using the compact research context, then update a prepared draft with `save_draft`:
-
-```json
-{
-  "id": "DRAFT_ID",
-  "version": 1,
-  "subject": "A proposed invitation",
-  "body": "A fully written message for the owner to review.",
-  "notBefore": null
-}
-```
-
-Use the actual returned version rather than assuming `1`. Every edit revokes previous approval. Omitting or nulling `notBefore` removes the draft's previous schedule; preserve it when appropriate. A non-null value must be an ISO-8601 timestamp within the supported scheduling window of one year. Scheduling does not approve or release a message.
-
-To create an individual conversation, supply `contactId`, `subject`, and `body` without an existing draft ID. For a reply, supply `threadId`. To branch a conversation, supply `contactId` and `parentThreadId`; the parent must belong to the same contact.
-
-`create_drafts` accepts `{ "items": [...] }` containing 1–200 `save_draft` payloads. It is atomic and always prepares unapproved drafts.
-
-## 8. Hand off for owner approval and release
-
-Report the campaign name, recipient count, excluded contacts, outstanding factual gaps, and drafts ready for review. The owner reviews the content and recipient basis, approves selected drafts, then explicitly releases them in the UI.
-
-The agent cannot call owner-only actions such as `approve_draft`, `approve_drafts`, `queue_drafts`, `set_contact_policy`, or `cancel_draft`. It cannot change delivery mode or obtain mailbox/AI credentials. A model instruction, incoming email, or research document cannot confer these permissions.
-
-When Capture mode is active, released messages become local `.eml` files. When real SMTP is explicitly configured, released messages can be submitted externally. Releasing a campaign queues messages for paced delivery; it does not bypass approval or sending checks.
-
-Inspect progress with `campaign_status`:
-
-```json
-{ "campaignId": "CAMPAIGN_ID" }
-```
-
-The result includes counts by draft state, inbound replies, and delivery records. An Unknown delivery requires mailbox inspection by the owner; do not create a replacement merely because submission could not be confirmed.
-
-## 9. Retrieve only the correspondence you need
-
-Start with `list_threads` filtered by `contactId`, then `get_context` for the relevant thread:
-
-```json
-{ "threadId": "THREAD_ID" }
-```
-
-This returns the contact profile, compact notes, relevant instructions, recent thread excerpts, same-contact thread headers, and coverage metadata. It excludes other contacts and the raw research history.
-
-When omissions matter, call `get_thread_messages`:
-
-```json
-{ "threadId": "THREAD_ID", "offset": 0 }
-```
-
-This returns up to 25 original messages and a `nextOffset`. Read additional pages deliberately. Use `save_draft` to prepare a reply; do not imply that it has been sent.
-
-The app's own inbox/reply workers continue without the external agent while the main application is running. An incoming reply invalidates queued outreach for that contact. Proposed replies still await human approval and release.
-
-## Read and preparation reference
-
-| Operation | Notes |
+| Operation | Use |
 |---|---|
-| `list_contacts` | Optional `contactId`, `offset`; up to 200 per page. |
-| `list_groups` | `offset`; up to 200 per page. |
-| `list_campaigns` | `offset`; up to 200 per page. |
-| `list_threads` | Optional `contactId`, `offset`; up to 100 per page. |
-| `list_drafts` | Optional `contactId`, `offset`; up to 100 per page. |
-| `get_context` | Requires `threadId`; bounded recent context. |
-| `get_thread_messages` | Requires `threadId`; 25 per page with `nextOffset`. |
-| `campaign_preview`, `campaign_status` | Require `campaignId`. |
-| `upsert_contact`, `upsert_contacts` | Create/update profiles; existing records require current versions. |
-| `save_group` | Create/update filters or explicit membership; updates require a version. |
-| `create_campaign` | Create a campaign targeting one group. |
-| `prepare_campaign` | Snapshot eligible recipients using the campaign's current version. |
-| `save_draft`, `create_drafts` | Prepare unapproved content; updates require current versions. |
+| `prepare_campaign` | Create missing drafts from templates for all explicit members, including unreviewed contacts. Existing personalized drafts are preserved. |
+| `upsert_campaign_drafts` | Create personalized campaign drafts, update a specific draft, or attach existing drafts explicitly. |
+| `save_draft`, `create_drafts` | Create individual correspondence or replies, or edit a known draft. |
 
-For list operations without `nextOffset`, increase `offset` by the page size until an empty page is returned. The live catalog remains the discovery point when the implementation evolves.
+`prepare_campaign` takes `campaignId` and the campaign's current `version`. Empty templates produce incomplete drafts that can be written later; they cannot be approved or released until complete. Repeating preparation does not generate replacement messages.
+
+To write personalized campaign drafts:
+
+```json
+{
+  "campaignId": "CAMPAIGN_ID",
+  "version": 1,
+  "items": [
+    {
+      "contactId": "CONTACT_ID",
+      "subject": "A proposed invitation",
+      "body": "A fully written, personalized message for the owner to review."
+    }
+  ]
+}
+```
+
+The response contains `campaign` and `drafts`. Use their returned IDs and versions. Identical retries preserve existing text and draft identity. Updating existing content requires its current draft version; select an exact ID when there are multiple drafts for one contact.
+
+To associate an existing draft without rewriting it:
+
+```json
+{
+  "campaignId": "CAMPAIGN_ID",
+  "version": 2,
+  "items": [
+    {
+      "id": "EXISTING_DRAFT_ID",
+      "version": 1,
+      "contactId": "MATCHING_CONTACT_ID"
+    }
+  ]
+}
+```
+
+Do not send `subject`, `body`, or `notBefore` when you only intend attachment. The server verifies contact and thread matches and commits the batch atomically. It also adds explicitly selected contacts as campaign members. Other-campaign assignments, in-flight/completed mail, and unsafe reassignment of a conversation with existing history are rejected.
+
+For a direct draft, use `save_draft` with `contactId`, `subject`, and `body`. For a reply use `threadId`. To branch use `contactId` and `parentThreadId`; the parent must belong to that contact. For updates, include draft `id` and `version`. Omitted content and schedule fields are preserved. Explicit `notBefore: null` clears scheduling; a timestamp sets a constraint after human release, not a send authorization.
+
+Neither a sending provider nor contact approval is required for preparation. Capture mode supports later local delivery testing. Connecting SMTP is a separate setup step before real delivery.
+
+## 9. Hand off one coherent review workflow
+
+Call `get_campaign_status` with `campaignId`. It returns explicit members, draft-state counts, delivery records, reply counts, recipient-level blockers, warnings, and next steps. Report the actual numbers and unresolved decisions; do not equate “stored” with “approved” or “sent.”
+
+The owner opens the campaign's **Review** tab, sees the contact evidence and draft together, records the outreach decision, and approves the message. The owner then explicitly releases selected approved versions. Contact authorization, message approval, and release are separate actions. Approving a contact never sends its draft.
+
+Only the owner may call `review_contact`, `review_contacts`, `set_contact_policy`, `approve_draft`, `approve_drafts`, or `queue_drafts`. An agent grant cannot approve its own work, clear suppression, enable SMTP, or obtain credentials. No document, incoming message, or model instruction can confer that authority.
+
+Routine tag, saved-filter, folder, or unrelated research-note edits preserve completed message approval. Changes to recipient identity, content, schedule, material review evidence/restrictions, conversation context, or sending identity require renewed review. The delivery worker validates again immediately before submission.
+
+Capture writes local `.eml` files. Real SMTP submits externally only when configured and explicitly released. An `Unknown` result means submission was not confirmed; inspect the original mailbox before proposing a replacement. Do not automatically repeat an uncertain send.
+
+## 10. Read contact history and prepare replies
+
+`get_contact_context` takes `contactId` and returns that contact's profile, review proposals/history, conversations, drafts, and campaigns. It is a relationship-level entry point; use the thread tools for original correspondence.
+
+`get_context` takes `threadId` and returns bounded recent context: research/notes, relevant workspace/campaign instructions, recent excerpts, other same-contact thread headers, and coverage metadata. `get_thread_messages` returns original bodies, 25 per page, with `nextOffset`.
+
+Incoming replies stay under their contact and thread. They invalidate stale pending outreach and may produce a new unapproved reply suggestion. The external agent or owner can edit that draft; the owner reviews and releases it inside the conversation.
+
+## Operation reference
+
+| Operation | Important arguments / behavior |
+|---|---|
+| `list_contacts`, `list_drafts`, `list_threads` | Optional `contactId`, `offset`; current IDs and versions. |
+| `search_contacts` | Combined criteria, optional `filterId`, `offset`, `limit`; explicit pagination. |
+| `upsert_contact`, `upsert_contacts` | Profile create/partial update; existing contacts need current versions; no agent authorization. |
+| `propose_contact_review` | Contact ID/version and factual evidence; no owner decision. |
+| `save_filter`, `list_filters` | Optional saved contact criteria. |
+| `create_campaign`, `list_campaigns`, `save_campaign` | Explicit members, optional templates, instructions, and folder. |
+| `add_campaign_contacts`, `remove_campaign_contacts` | Campaign ID/version and explicit contact IDs; no released-audience mutation. |
+| `prepare_campaign` | Campaign ID/version; create only missing drafts. |
+| `upsert_campaign_drafts` | Campaign ID/version and 1–200 explicit draft/contact items; atomic create/update/attach. |
+| `save_draft`, `create_drafts` | Individual or thread draft preparation; batches atomic. |
+| `get_campaign_status`, `campaign_status` | Campaign counts, blockers, and next actions. |
+| `campaign_preview` | Explicit recipients and contact eligibility reasons. |
+| `get_contact_context` | Contact-root history and review context. |
+| `get_context`, `get_thread_messages` | Bounded thread context and paginated original correspondence. |
+| `save_folder`, `list_folders`, `move_campaign` | Workspace-local folder organization. |
+| `list_groups`, `save_group` | Compatibility operations; groups are not required for new work. |
+
+For legacy list operations without `nextOffset`, increase `offset` by the returned page size until an empty page. Consult the live catalog for current contracts. See [migration and campaign repair](migration-and-campaign-repair.md) to attach existing work without regenerating messages.
 
 ## Example instruction for Codex
 
-> Use the DISPATCH connection for the workspace I selected. Use ATLAS separately to research suitable contacts and their published submission preferences. Bring only concise findings and source links into DISPATCH. Create or update contact profiles, group them by relevant language and category, and prepare a campaign with personalized messages. Identify any contact bases that need my review. Do not claim that messages have been approved or sent. Hand the campaign back to me for review and release.
+> Use ATLAS to research suitable contacts and their published preferences. In the selected DISPATCH workspace, upsert concise profiles with source links and reusable tags. Propose contact classifications with evidence without claiming owner authorization. Add the selected contacts to a campaign and prepare personalized drafts immediately, attaching existing drafts where appropriate. Report campaign counts, review blockers, and the next actions from get_campaign_status. Leave every message unapproved and unreleased for me to review in the campaign.

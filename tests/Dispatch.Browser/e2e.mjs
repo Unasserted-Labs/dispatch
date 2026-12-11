@@ -54,66 +54,117 @@ try {
   await page.goto(launch);
   await page.getByRole('heading', { name: 'Inbox', exact: true }).waitFor();
   assert.equal(new URL(page.url()).hash, '', 'Pairing token must be removed from the URL.');
-  const dialog = () => page.getByRole('dialog');
+  const dialog = () => page.getByRole('dialog').last();
   const navigate = async name => {
-    await page.getByRole('button', { name: new RegExp(`^${name}(?:\\s*\\d+)?$`) }).click();
-    await page.getByRole('heading', { name, exact: true }).waitFor();
+    await page.getByRole('navigation', { name: 'Workspace view', exact: true }).getByRole('button', { name, exact: true }).click();
+    await page.getByRole('heading', { name, exact: true, level: 1 }).waitFor();
   };
-  const api = async (route, body) => {
-    const response = await context.request.fetch(`${origin}${route}`, { method: body === undefined ? 'GET' : 'POST',
+  const api = async (route, body, method = body === undefined ? 'GET' : 'POST') => {
+    const response = await context.request.fetch(`${origin}${route}`, { method,
       headers: { 'X-Dispatch-UI': '1', Origin: origin }, ...(body === undefined ? {} : { data: body }) });
     assert.ok(response.ok(), `${route}: ${response.status()} ${await response.text()}`);
     return response.json();
   };
-  const current = async () => {
-    const id = await page.getByLabel('Workspace', { exact: true }).inputValue();
-    return api('/api/action', { workspaceId: id, operation: 'snapshot', input: {} });
-  };
+  let workspaceId = (await api('/api/workspaces'))[0].id;
+  const command = (operation, input = {}) => api('/api/action', { workspaceId, operation, input });
+  const current = () => command('snapshot');
+  const refresh = () => page.getByRole('button', { name: 'Refresh workspace', exact: true }).click();
 
-  await page.getByRole('button', { name: 'New workspace', exact: true }).click();
+  // ATLAS shell behavior: keyboard and pointer resize, collapse persistence,
+  // workspace manager, actual folder hierarchy, and shared settings controls.
+  const resize = page.getByRole('separator', { name: 'Resize navigation', exact: true });
+  const initialWidth = Number(await resize.getAttribute('aria-valuenow'));
+  await resize.focus();
+  await page.keyboard.press('ArrowRight');
+  await until(async () => Number(await resize.getAttribute('aria-valuenow')) === initialWidth + 20, 'Keyboard sidebar resize failed.');
+  const grip = await resize.boundingBox();
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(grip.x + grip.width / 2 + 30, grip.y + grip.height / 2, { steps: 3 });
+  await page.mouse.up();
+  assert.equal(Number(await resize.getAttribute('aria-valuenow')), initialWidth + 50);
+  await page.getByRole('button', { name: 'Collapse navigation', exact: true }).click();
+  await page.reload();
+  await page.getByRole('button', { name: 'Expand navigation', exact: true }).click();
+  assert.equal(Number(await resize.getAttribute('aria-valuenow')), initialWidth + 50, 'Sidebar width must survive reload.');
+  await resize.focus(); await page.keyboard.press('Enter');
+
+  await page.getByRole('button', { name: 'Switch workspace', exact: true }).click();
+  await dialog().getByRole('button', { name: 'New workspace', exact: true }).click();
   await dialog().getByLabel('Workspace name', { exact: true }).fill('Browser verification');
   await dialog().getByRole('button', { name: 'Create workspace', exact: true }).click();
   await dialog().waitFor({ state: 'hidden' });
-  await until(async () => (await current()).name === 'Browser verification', 'New workspace was not selected.');
+  workspaceId = (await api('/api/workspaces')).find(w => w.name === 'Browser verification').id;
+  await until(async () => (await page.getByRole('button', { name: 'Switch workspace', exact: true }).innerText()).includes('Browser verification'), 'New workspace was not selected.');
+  await page.getByRole('button', { name: 'New folder', exact: true }).click();
+  await dialog().getByLabel('Folder name', { exact: true }).fill('Game launches');
+  await dialog().getByRole('button', { name: 'Save folder', exact: true }).click();
+  await dialog().waitFor({ state: 'hidden' });
+  await until(async () => (await current()).folders.length === 1, 'Folder did not persist.');
+  await page.getByRole('button', { name: 'Actions for folder Game launches', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'New subfolder', exact: true }).click();
+  await dialog().getByLabel('Folder name', { exact: true }).fill('Winter');
+  await dialog().getByRole('button', { name: 'Save folder', exact: true }).click();
+  await dialog().waitFor({ state: 'hidden' });
+  const folders = (await current()).folders;
+  assert.equal(folders.find(f => f.name === 'Winter').parentId, folders.find(f => f.name === 'Game launches').id);
+  await page.getByRole('button', { name: 'Collapse folder Game launches', exact: true }).click();
+  assert.equal(await page.getByRole('button', { name: 'Open folder: Winter', exact: true }).count(), 0);
+  await page.getByRole('button', { name: 'Expand folder Game launches', exact: true }).click();
+
   await navigate('Contacts');
-  await page.getByRole('button', { name: 'Add contact', exact: true }).click();
+  await page.getByRole('button', { name: 'Add contact', exact: true }).first().click();
   await dialog().getByLabel('Name', { exact: true }).fill('Mira Test');
   await dialog().getByLabel('Email', { exact: true }).fill('mira@example.invalid');
+  await dialog().getByLabel('Language', { exact: true }).fill('ja');
   await dialog().getByLabel('Region', { exact: true }).fill('Japan');
-  await dialog().getByLabel('Tags', { exact: true }).fill('creator');
-  await dialog().getByLabel('Genres / interests', { exact: true }).fill('roguelite');
-  await dialog().getByLabel('Contact basis', { exact: true }).selectOption('Invited');
-  await dialog().getByLabel('Basis note', { exact: true }).fill('Test fixture: a published invitation to submit relevant games.');
+  await dialog().getByLabel('Tags', { exact: true }).fill('creator, YouTube, roguelite');
+  await dialog().getByLabel('Research summary', { exact: true }).fill('Covers independent roguelites. Public professional address; submission policy not stated.');
+  await dialog().getByLabel('Source links', { exact: true }).fill('https://example.invalid/mira/contact');
+  await dialog().getByLabel('Relationship notes', { exact: true }).fill('English review copy: Would you like to try our game?');
   await dialog().getByRole('button', { name: 'Create contact', exact: true }).click();
   await dialog().waitFor({ state: 'hidden' });
   await until(async () => (await current()).contacts.length === 1, 'Contact did not persist.');
-  await navigate('Groups');
-  await page.getByRole('button', { name: 'New group', exact: true }).click();
-  await dialog().getByLabel('Group name', { exact: true }).fill('Creators');
-  await dialog().getByLabel('Required tags', { exact: true }).fill('creator');
-  await dialog().getByRole('button', { name: 'Save group', exact: true }).click();
-  await dialog().waitFor({ state: 'hidden' });
-  await navigate('Campaigns');
-  await page.getByRole('button', { name: 'New campaign', exact: true }).click();
-  await dialog().getByLabel('Campaign name', { exact: true }).fill('Winter launch');
-  await dialog().getByLabel('Subject template', { exact: true }).fill('An invitation for {{name}}');
-  await dialog().getByLabel('Message template', { exact: true }).fill('Hi {{name}},\n\nWould you like to try our new game?');
-  await dialog().getByRole('button', { name: 'Create campaign', exact: true }).click();
-  await dialog().waitFor({ state: 'hidden' });
+  const contact = (await current()).contacts[0];
+  assert.equal(contact.outreachAuthorization, 'Unreviewed');
+  await page.getByLabel('Filter language', { exact: true }).selectOption('ja');
+  await page.getByLabel('Filter region', { exact: true }).selectOption('Japan');
+  await page.getByLabel('Add tag filter', { exact: true }).selectOption('creator');
+  await page.getByLabel('Select Mira Test', { exact: true }).check();
+  await page.locator('.selection-bar').getByRole('button', { name: 'Add to campaign', exact: true }).click();
+  await completeCampaignFlow({ page, dialog, navigate, api, command, current, refresh, until, contact });
 
-  // Additional workflow assertions below intentionally exercise the same real
-  // application commands as the UI, never mocked fetch responses.
-  await completeCampaignFlow({ page, dialog, navigate, api, current, until });
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await dialog().getByRole('button', { name: 'Agent connections', exact: true }).click();
+  await dialog().getByRole('button', { name: 'New connection', exact: true }).click();
+  await until(async () => (await page.getByRole('dialog').count()) === 2, 'Nested connection dialog did not open.');
+  await page.keyboard.press('Escape');
+  await until(async () => (await page.getByRole('dialog').count()) === 1, 'Escape must close only the top modal.');
+  await until(async () => page.getByRole('button', { name: 'New connection', exact: true }).evaluate(element => element === document.activeElement), 'Closing the nested modal must restore focus to its opener.');
+  await dialog().getByRole('button', { name: 'Appearance', exact: true }).click();
+  await dialog().getByRole('button', { name: /^Dark(?:\s|$)/ }).click();
+  assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
+  await page.screenshot({ path: path.join(output, 'settings-dark.png'), fullPage: true });
+  await dialog().getByRole('button', { name: /^System(?:\s|$)/ }).click();
+  await page.emulateMedia({ colorScheme: 'light' });
+  await until(async () => (await page.locator('html').getAttribute('data-theme')) === 'light', 'System light theme did not apply.');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await until(async () => (await page.locator('html').getAttribute('data-theme')) === 'dark', 'System theme did not follow an OS change.');
+  await dialog().getByRole('button', { name: /^Light(?:\s|$)/ }).click();
+  await dialog().getByRole('button', { name: 'Done', exact: true }).click();
 
   await navigate('Inbox');
   await page.screenshot({ path: path.join(output, 'inbox-desktop.png'), fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
+  await page.getByRole('button', { name: 'Close navigation', exact: true }).focus();
+  await page.keyboard.press('Space');
   await navigate('Contacts');
+  assert.ok(await page.locator('.workflow-contacts-table .contact-cell').filter({ hasText: 'Mira Test' }).isVisible(), 'Contact identity must remain visible on phones.');
   await page.screenshot({ path: path.join(output, 'contacts-mobile.png'), fullPage: true });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'Mobile viewport must not overflow horizontally.');
   assert.deepEqual(errors, [], 'Browser must not throw JavaScript exceptions.');
-  console.log('PASS: real browser pairing, workspaces, contacts, groups, campaign review/release, inbox replies, and responsive layout.');
+  console.log('PASS: ATLAS shell controls, workspaces/folders/themes, contact evidence review, campaign preparation/attachment/release, inbox replies, and mobile layout.');
 } catch (error) {
   if (page) await page.screenshot({ path: path.join(output, 'failure.png'), fullPage: true }).catch(() => {});
   console.error(error);
@@ -129,41 +180,158 @@ try {
   await rm(data, { recursive: true, force: true, maxRetries: 4, retryDelay: 150 });
 }
 
-async function completeCampaignFlow({ page, dialog, navigate, current, until }) {
-  // The UI labels are finalized alongside the campaign and inbox views.
-  await page.getByRole('button', { name: 'Prepare drafts', exact: true }).click();
-  await until(async () => (await current()).drafts.length === 1, 'Campaign did not prepare a draft.');
-  await navigate('Approvals');
-  await page.getByRole('button', { name: 'Approve draft', exact: true }).click();
-  await until(async () => (await current()).drafts[0].state === 'Approved', 'Draft was not approved.');
-  assert.equal((await current()).deliveries.length, 0, 'Approval must not send.');
-  await page.getByRole('button', { name: 'Approved & held', exact: true }).click();
-  await page.getByRole('button', { name: 'Edit draft', exact: true }).click();
-  await dialog().getByLabel('Message', { exact: true }).fill('Hi Mira Test,\n\nWould you like to try our new game? I can share a preview.');
-  await dialog().getByRole('button', { name: 'Save draft', exact: true }).click();
+async function completeCampaignFlow({ page, dialog, navigate, command, current, refresh, until, contact }) {
+  await dialog().getByLabel('Choose campaign', { exact: true }).selectOption('new');
+  await dialog().getByLabel('New campaign name', { exact: true }).fill('Winter launch');
+  await dialog().getByRole('button', { name: 'Add contacts', exact: true }).click();
   await dialog().waitFor({ state: 'hidden' });
-  const edited = (await current()).drafts[0];
-  assert.equal(edited.state, 'Draft', 'Editing must revoke approval.');
-  assert.equal(edited.approvedHash, null);
-  await page.getByRole('button', { name: 'Needs review', exact: true }).click();
-  await page.getByRole('button', { name: 'Approve draft', exact: true }).click();
-  await until(async () => (await current()).drafts[0].state === 'Approved', 'Edited draft was not approved.');
-  await navigate('Campaigns');
-  await page.getByRole('button', { name: 'Fire campaign', exact: true }).click();
+  await page.getByRole('heading', { name: 'Winter launch', exact: true }).waitFor();
+  let state = await current();
+  const campaignId = state.campaigns[0].id;
+  assert.deepEqual(state.campaigns[0].contactIds, [contact.id]);
+  assert.equal(state.groups.length, 0, 'Campaigns must not require a permanent group.');
+  assert.equal(state.drafts.length, 0);
+  await page.getByRole('button', { name: 'Prepare missing drafts', exact: true }).click();
+  await until(async () => (await current()).drafts.length === 1, 'Unreviewed member must receive a draft.');
+  await page.getByRole('tab', { name: /^Review/ }).click();
+  await page.getByLabel('Message subject', { exact: true }).fill('Mira, an invitation to our game');
+  await page.getByLabel('Message body', { exact: true }).fill('Miraさん、ゲームを試してみませんか？ This personalized invitation is for your review.');
+  await page.getByRole('button', { name: 'Save draft', exact: true }).click();
+  await until(async () => (await current()).drafts[0].body.includes('Miraさん'), 'Draft was not saved before contact authorization.');
+  state = await current();
+  assert.equal(state.contacts[0].outreachAuthorization, 'Unreviewed');
+  assert.equal(state.drafts[0].state, 'Draft');
+  assert.equal(state.deliveries.length, 0);
+
+  // Background agent edits must not erase a person's unsaved work or let them
+  // approve an older version. Reloading is an explicit, visible choice.
+  const unsavedBody = 'Unsaved browser edit that must survive a workspace refresh.';
+  const agentBody = 'Miraさん、ゲームを試してみませんか？ Updated personalized invitation from the agent.';
+  await page.getByLabel('Message body', { exact: true }).fill(unsavedBody);
+  await command('save_draft', { id: state.drafts[0].id, version: state.drafts[0].version, body: agentBody });
+  await refresh();
+  await page.getByRole('button', { name: 'Reload latest draft', exact: true }).waitFor();
+  assert.equal(await page.getByLabel('Message body', { exact: true }).inputValue(), unsavedBody);
+  assert.equal(await page.getByRole('button', { name: 'Save draft', exact: true }).isDisabled(), true);
+  assert.equal(await page.getByRole('button', { name: 'Approve & next', exact: true }).isDisabled(), true);
+  await page.getByRole('button', { name: 'Reload latest draft', exact: true }).click();
+  assert.equal(await page.getByLabel('Message body', { exact: true }).inputValue(), agentBody);
+  assert.equal(await page.getByRole('button', { name: 'Save draft', exact: true }).isDisabled(), false);
+
+  const unsavedReview = 'Unsaved owner evidence review retained while agent research updates.';
+  await page.getByLabel('Review note', { exact: true }).fill(unsavedReview);
+  state = await current();
+  await command('upsert_contact', { id: contact.id, version: state.contacts[0].version,
+    summary: 'Updated creator research. Public professional address; submission policy not stated.' });
+  await refresh();
+  await page.getByRole('button', { name: 'Reload latest contact review', exact: true }).waitFor();
+  assert.equal(await page.getByLabel('Review note', { exact: true }).inputValue(), unsavedReview);
+  assert.equal(await page.getByRole('button', { name: 'Save contact decision', exact: true }).isDisabled(), true);
+  await page.getByRole('button', { name: 'Reload latest contact review', exact: true }).click();
+  assert.equal(await page.getByLabel('Review note', { exact: true }).inputValue(), '');
+
+  await page.getByLabel('Address verification', { exact: true }).selectOption('Verified');
+  await page.getByLabel('Recipient submission preference', { exact: true }).selectOption('Unknown');
+  await page.getByLabel('Source 1 evidence', { exact: true }).fill('Official professional address; game submission policy is unstated.');
+  await page.getByLabel('Review note', { exact: true }).fill('Reviewed the official professional address and relevant coverage. Authorize this relevant invitation without claiming opt-in.');
+  await page.getByLabel('Your outreach decision', { exact: true }).selectOption('Approved');
+  await page.getByRole('button', { name: 'Save contact decision', exact: true }).click();
+  await until(async () => (await current()).contacts[0].outreachAuthorization === 'Approved', 'Contact authorization did not persist.');
+  assert.equal((await current()).drafts[0].state, 'Draft', 'Contact review must not approve the message.');
+  assert.equal((await current()).contacts[0].contactBasis, 'Unknown', 'A professional address with no invitation must not become an opt-in.');
+  await page.getByRole('button', { name: 'Approve & next', exact: true }).click();
+  await until(async () => (await current()).drafts[0].state === 'Approved', 'Message approval failed.');
+  state = await current();
+  const hash = state.drafts[0].approvedHash;
+  await command('upsert_contact', { id: contact.id, version: state.contacts[0].version,
+    tags: ['creator', 'YouTube', 'roguelite', 'Tier A'],
+    relationshipNotes: 'English review copy: Would you like to try our game? Additional organization note.' });
+  state = await current();
+  assert.equal(state.drafts[0].approvedHash, hash, 'Tags/relationship notes must preserve approval.');
+  assert.equal(state.drafts[0].state, 'Approved');
+  assert.equal(state.deliveries.length, 0, 'Approval alone must not send.');
+  await refresh();
+
+  await page.getByRole('button', { name: 'Actions for Winter launch', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Move to folder', exact: true }).click();
+  await dialog().getByLabel('Destination folder', { exact: true }).selectOption({ label: 'Winter' });
+  await dialog().getByRole('button', { name: 'Move campaign', exact: true }).click();
+  await dialog().waitFor({ state: 'hidden' });
+  assert.equal((await current()).drafts[0].approvedHash, hash, 'Folder moves must preserve approval.');
+  await page.getByRole('button', { name: 'Release approved messages', exact: true }).click();
+  assert.ok((await dialog().innerText()).includes('Capture'), 'Delivery mode must be explicit before release.');
   await dialog().getByRole('button', { name: 'Release to capture', exact: true }).click();
   await dialog().waitFor({ state: 'hidden' });
-  await until(async () => (await current()).drafts[0].state === 'Captured', 'Released message was not captured.');
-  const state = await current();
-  assert.equal(state.messages.filter(m => m.direction === 'Outbound').length, 1);
-  await navigate('Inbox');
-  await page.getByRole('button', { name: 'Test incoming', exact: true }).click();
-  await dialog().getByLabel('From', { exact: true }).fill('mira@example.invalid');
-  await dialog().getByLabel('Subject', { exact: true }).fill('Re: An invitation for Mira Test');
-  await dialog().getByLabel('Message', { exact: true }).fill('Thank you! When is the launch?');
-  await dialog().getByRole('button', { name: 'Simulate incoming', exact: true }).click();
+  await until(async () => (await current()).deliveries.some(d => d.state === 'Captured'), 'Released message was not captured.');
+  await page.getByRole('tab', { name: /^Delivery/ }).click();
+  await page.screenshot({ path: path.join(output, 'campaign-delivery.png'), fullPage: true });
+  const outbound = (await current()).messages.find(m => m.direction === 'Outbound');
+  await command('simulate_inbound', { from: contact.email, subject: 'Re: invitation', body: 'Thanks! What is the release date?',
+    inReplyTo: outbound.messageId, messageId: 'browser-reply@example.invalid', externalId: 'browser-reply' });
+  await until(async () => (await current()).drafts.some(d => d.origin === 'Demo template'), 'Incoming message did not prepare a reply.');
+  await refresh(); await navigate('Inbox');
+  await page.getByLabel('Message body', { exact: true }).fill('Thanks for your interest. I will share the confirmed date when it is ready.');
+  await page.getByRole('button', { name: 'Save draft', exact: true }).click();
+  await until(async () => (await current()).drafts.some(d => d.body.startsWith('Thanks for your interest.')), 'Inline reply edit did not persist.');
+  await page.getByRole('button', { name: 'Approve message', exact: true }).click();
+  await until(async () => (await current()).drafts.some(d => d.origin === 'Demo template' && d.state === 'Approved'), 'Inline reply approval failed.');
+  assert.equal((await current()).deliveries.length, 1, 'Reply approval must not release a second message.');
+
+  // Saved-filter input supports multiple comma-separated properties.
+  await navigate('Contacts');
+  await page.getByRole('button', { name: 'Save filter', exact: true }).click();
+  await dialog().getByLabel('Filter name', { exact: true }).fill('Relevant creators');
+  await dialog().getByLabel('All of these tags', { exact: true }).fill('creator, YouTube');
+  await dialog().getByRole('button', { name: 'Save filter', exact: true }).click();
   await dialog().waitFor({ state: 'hidden' });
-  await until(async () => (await current()).drafts.some(d => d.origin === 'Demo template'), 'Inbox worker did not prepare a reply.');
-  const after = await current();
-  assert.equal(after.messages.filter(m => m.direction === 'Outbound').length, 1, 'Automatic reply drafting must not send.');
-  assert.equal(after.drafts.find(d => d.origin === 'Demo template').state, 'Draft');
+  assert.deepEqual((await current()).savedFilters.find(f => f.name === 'Relevant creators').tagsAll, ['creator', 'YouTube']);
+
+  // Reproduce the reported detached-draft shape without using real recipients.
+  // The contact/draft creation is an agent-style API fixture; attachment is UI.
+  const contacts = await command('upsert_contacts', { items: Array.from({ length: 35 }, (_, i) => ({
+    name: `Creator ${String(i + 1).padStart(2, '0')}`, email: `creator${i + 1}@example.invalid`,
+    language: i < 26 ? 'ja' : 'en', tags: ['Creator', 'Fixture'],
+    summary: `Researched fixture contact ${i + 1}`, sources: [`https://example.invalid/creator/${i + 1}`],
+    relationshipNotes: i < 26 ? `English review copy ${i + 1}: Invitation for this creator.` : ''
+  })) });
+  const prepared = await command('create_drafts', { items: contacts.map((c, i) => ({ contactId: c.id,
+    subject: `Personal invitation ${i + 1}`, body: `Unique personalized message ${i + 1} for ${c.name}.` })) });
+  const bulk = await command('create_campaign', { name: 'International creator campaign', contactIds: contacts.slice(0, 6).map(c => c.id) });
+  await refresh();
+  await page.getByRole('button', { name: 'Open campaign: International creator campaign', exact: true }).click();
+  await page.getByText('Attach existing drafts', { exact: false }).first().click();
+  // Select only this campaign's explicit fixture drafts; an approved direct reply
+  // from the earlier workflow must never be silently reassigned.
+  for (const d of prepared) await page.getByLabel(`Attach draft ${d.subject}`, { exact: true }).check();
+  await page.getByRole('button', { name: 'Attach selected drafts', exact: true }).click();
+  await until(async () => (await current()).drafts.filter(d => d.campaignId === bulk.id).length === 35, 'All existing drafts were not attached.');
+  state = await current();
+  const repaired = state.campaigns.find(c => c.id === bulk.id);
+  const attached = state.drafts.filter(d => d.campaignId === bulk.id);
+  assert.equal(repaired.contactIds.length, 35);
+  assert.equal(attached.length, 35);
+  assert.deepEqual(attached.map(d => [d.id, d.body, d.state, d.notBefore]), prepared.map(d => [d.id, d.body, 'Draft', null]));
+  assert.equal(contacts.filter(c => c.relationshipNotes.startsWith('English review copy')).length, 26);
+  assert.equal(state.deliveries.length, 1, 'Attachment must not approve, schedule or send anything.');
+  const status = await command('get_campaign_status', { campaignId: bulk.id });
+  assert.equal(status.recipients, 35); assert.equal(status.drafts.Draft, 35);
+  assert.ok(status.blockers.some(b => b.code === 'owner_review_required' && b.count === 35));
+  await page.screenshot({ path: path.join(output, 'campaign-35-drafts.png'), fullPage: true });
+  await page.getByRole('tab', { name: /^Review/ }).click();
+  await page.screenshot({ path: path.join(output, 'campaign-unified-review.png'), fullPage: true });
+  assert.ok((await page.locator('.review-evidence-pane').innerText()).includes('English review copy'), 'Legacy internal review notes must be visible with the message.');
+
+  // A saved legacy selection is a precise subset, even when contacts share tags.
+  // Loading and resaving it must not silently broaden the intended audience.
+  const group = await command('save_group', { name: 'Original selected recipients', contactIds: contacts.slice(0, 6).map(c => c.id) });
+  await refresh(); await navigate('Contacts');
+  await page.getByLabel('Saved contact filters', { exact: true }).selectOption(`legacy-group-${group.id}`);
+  await page.getByText('6 matching contacts', { exact: true }).waitFor();
+  assert.equal(await page.getByLabel('Select Creator 01', { exact: true }).count(), 1);
+  assert.equal(await page.getByLabel('Select Creator 07', { exact: true }).count(), 0);
+  await page.getByRole('button', { name: 'Save filter', exact: true }).click();
+  await dialog().getByRole('button', { name: 'Save filter', exact: true }).click();
+  await dialog().waitFor({ state: 'hidden' });
+  assert.deepEqual((await current()).savedFilters.find(f => f.id === `legacy-group-${group.id}`).contactIds, contacts.slice(0, 6).map(c => c.id));
+  await page.getByLabel('Saved contact filters', { exact: true }).selectOption('');
 }

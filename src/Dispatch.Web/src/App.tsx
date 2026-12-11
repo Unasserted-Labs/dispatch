@@ -1,19 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { CSSProperties } from "react";
 import {
   ArrowUpRight,
   Check,
-  ChevronRight,
+  ChevronDown,
   CircleAlert,
   Inbox,
-  Layers,
+  LoaderCircle,
   Mail,
   Megaphone,
   Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
   Plus,
   RefreshCw,
-  Send,
-  Settings as SettingsIcon,
-  ShieldCheck,
+  Settings2,
   Users,
   X,
 } from "lucide-react";
@@ -21,10 +22,13 @@ import { Badge, Button } from "@unasserted/ui";
 import { action, api, ApiError, pairBrowser } from "./api";
 import { AppContext } from "./context";
 import { Dialogs } from "./Dialogs";
-import { ContactsView, GroupsView } from "./People";
-import { ApprovalsView, CampaignsView, OutboxView } from "./Campaigns";
+import { ContactsView } from "./People";
+import { CampaignsView } from "./Campaigns";
 import { InboxView } from "./Inbox";
-import { SettingsView } from "./Settings";
+import { GlobalSettings } from "./GlobalSettings";
+import { WorkspacesDialog } from "./Workspaces";
+import { WorkspaceFolders } from "./WorkspaceFolders";
+import { ResizeHandle, useWorkspaceLayout } from "./WorkspaceLayout";
 import type {
   DialogState,
   Page,
@@ -35,21 +39,21 @@ import type {
 
 const navigation = [
   { name: "Inbox", icon: Inbox },
-  { name: "Approvals", icon: ShieldCheck },
   { name: "Contacts", icon: Users },
-  { name: "Groups", icon: Layers },
   { name: "Campaigns", icon: Megaphone },
-  { name: "Outbox", icon: Send },
 ] as const;
-const descriptions: Record<Page, string> = {
-  Inbox: "Conversations, with the relationship in view.",
-  Approvals: "Review the message. Keep the final say.",
-  Contacts: "The people behind your correspondence.",
-  Groups: "A reusable audience for your next campaign.",
-  Campaigns: "Prepare together. Dispatch when you’re ready.",
-  Outbox: "Approved messages, from release to delivery.",
-  Settings: "Your workspace, accounts, and agent connections.",
+const descriptions: Record<string, string> = {
+  Inbox: "Conversations and proposed replies, with the relationship in view.",
+  Contacts: "Research contacts, review evidence, and select your audience.",
+  Campaigns: "Prepare your outreach, review the work, and choose when to send.",
 };
+function DispatchMark() {
+  return (
+    <span className="atlas-mark" aria-hidden="true">
+      <Mail size={25} strokeWidth={1.6} />
+    </span>
+  );
+}
 
 export default function App() {
   const [workspaces, setWorkspaces] = useState<WorkspaceHeader[]>([]);
@@ -60,10 +64,15 @@ export default function App() {
   const [page, setPage] = useState<Page>("Inbox");
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const [busy, setBusy] = useState(false);
+  const activeOperations = useRef(0);
   const [booting, setBooting] = useState(true);
   const [bootError, setBootError] = useState("");
   const [needsPairing, setNeedsPairing] = useState(false);
   const [mobileNav, setMobileNav] = useState(false);
+  const [manageWorkspaces, setManageWorkspaces] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
+  const layout = useWorkspaceLayout();
   const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(
     null,
   );
@@ -93,6 +102,8 @@ export default function App() {
     setWorkspace(null);
     setDialog(null);
     setCampaignFilter("");
+    setSelectedFolderId(null);
+    setSettingsOpen(false);
     setMobileNav(false);
     try {
       localStorage.setItem("dispatch.workspace", id);
@@ -183,19 +194,25 @@ export default function App() {
     task: () => Promise<T>,
     success?: string,
   ): Promise<T | undefined> {
+    activeOperations.current++;
     setBusy(true);
+    const activeWorkspace = selected.current;
     try {
       const result = await task();
-      if (success) setNotice({ text: success, error: false });
+      if (success && selected.current === activeWorkspace)
+        setNotice({ text: success, error: false });
       return result;
     } catch (error) {
-      setNotice({
-        text: error instanceof Error ? error.message : "The operation failed.",
-        error: true,
-      });
+      if (selected.current === activeWorkspace)
+        setNotice({
+          text:
+            error instanceof Error ? error.message : "The operation failed.",
+          error: true,
+        });
       return undefined;
     } finally {
-      setBusy(false);
+      activeOperations.current--;
+      setBusy(activeOperations.current > 0);
     }
   }
   const mutate = <T,>(
@@ -204,34 +221,50 @@ export default function App() {
     success?: string,
   ) =>
     run(async () => {
-      const result = await action<T>(selected.current, operation, input);
+      const activeWorkspace = selected.current;
+      const result = await action<T>(activeWorkspace, operation, input);
       await refresh();
-      return result;
+      return activeWorkspace === selected.current ? result : undefined;
     }, success);
   const go = (next: Page) => {
-    setPage(next);
+    if (next === "Settings") {
+      setSettingsOpen(true);
+      setMobileNav(false);
+      return;
+    }
+    setSettingsOpen(false);
+    setPage(
+      next === "Groups"
+        ? "Contacts"
+        : next === "Approvals" || next === "Outbox"
+          ? "Campaigns"
+          : next,
+    );
     setMobileNav(false);
   };
   const reviewCampaign = (id: string) => {
     setCampaignFilter(id);
-    go("Approvals");
+    setSelectedFolderId(null);
+    go("Campaigns");
+  };
+  const selectFolder = (id: string | null) => {
+    setCampaignFilter("");
+    setSelectedFolderId(id);
+    go("Campaigns");
   };
   if (booting || (!bootError && (!workspace || !settings)))
     return (
-      <div className="startup">
-        <div className="app-mark">
-          <Mail size={23} />
-        </div>
-        <h1>DISPATCH</h1>
-        <p role="status">Opening your workspace…</p>
+      <div className="boot-screen">
+        <DispatchMark />
+        <h1>Dispatch</h1>
+        <LoaderCircle size={22} className="spin" />
+        <p>Opening your workspace…</p>
       </div>
     );
   if (bootError || !workspace || !settings)
     return (
-      <div className="startup">
-        <div className="app-mark">
-          <Mail size={23} />
-        </div>
+      <div className="boot-screen">
+        <DispatchMark />
         <h1>
           {needsPairing
             ? "Open your private launch link"
@@ -239,9 +272,9 @@ export default function App() {
         </h1>
         <p>{bootError}</p>
         <div className="inline-note">
-          Start the DISPATCH application and use the browser it opens. If it
-          cannot open a browser, use the private link in{" "}
-          <code>owner-launch.txt</code> in your DISPATCH data folder.
+          Start DISPATCH and use the browser it opens. If a browser does not
+          open, use the private link in <code>owner-launch.txt</code> in your
+          DISPATCH data folder.
         </div>
         <Button onClick={() => void initialize()}>
           <RefreshCw />
@@ -250,13 +283,7 @@ export default function App() {
       </div>
     );
   const reviewCount = workspace.drafts.filter(
-    (d) => d.state === "Draft",
-  ).length;
-  const heldCount = workspace.drafts.filter(
-    (d) => d.state === "Approved",
-  ).length;
-  const queuedCount = workspace.deliveries.filter(
-    (d) => d.state === "Queued" || d.state === "Sending",
+    (draft) => draft.state === "Draft",
   ).length;
   const capture = settings.mail.mode.startsWith("Capture");
   return (
@@ -270,9 +297,19 @@ export default function App() {
         mutate,
         refresh,
         selectWorkspace,
+        selectedCampaignId: campaignFilter,
+        selectCampaign: reviewCampaign,
+        selectedFolderId,
+        selectFolder,
+        navigate: go,
       }}
     >
-      <div className="app-shell">
+      <div
+        className={`app-shell flexible-layout chat-first-layout simplified-experience dispatch-shell ${layout.sidebarCollapsed ? "sidebar-collapsed" : ""} ${layout.resizing ? "resizing-chat" : ""}`}
+        style={
+          { "--sidebar-width": `${layout.sidebarWidth}px` } as CSSProperties
+        }
+      >
         {mobileNav && (
           <button
             className="sidebar-scrim"
@@ -280,233 +317,249 @@ export default function App() {
             onClick={() => setMobileNav(false)}
           />
         )}
-        <aside className={`sidebar ${mobileNav ? "open" : ""}`}>
+        <aside
+          id="workspace-navigation"
+          className={`sidebar ${mobileNav ? "mobile-open" : ""}`}
+          aria-label="Workspace navigation"
+        >
           <a
             className="brand"
             href="#"
-            onClick={(e) => {
-              e.preventDefault();
+            onClick={(event) => {
+              event.preventDefault();
               go("Inbox");
             }}
           >
-            <span className="brand-mark">
-              <Mail size={21} strokeWidth={1.5} />
-            </span>
-            <span>
-              DISPATCH<small>UNASSERTED LABS</small>
-            </span>
+            <DispatchMark />
+            <span>DISPATCH</span>
           </a>
-          <div className="workspace-picker">
-            <label htmlFor="workspace-select">Workspace</label>
-            <div>
-              <select
-                id="workspace-select"
-                value={workspace.id}
-                onChange={(e) => selectWorkspace(e.target.value)}
-                disabled={busy}
-              >
-                {workspaces.map((w) => (
-                  <option key={w.id} value={w.id}>
-                    {w.name}
-                  </option>
-                ))}
-              </select>
-              <Button
-                className="icon-button"
-                variant="ghost"
-                title="New workspace"
-                aria-label="New workspace"
-                onClick={() => setDialog({ kind: "workspace" })}
-              >
-                <Plus size={17} />
-              </Button>
-            </div>
-          </div>
-          <Button
-            className="compose-button"
-            onClick={() => setDialog({ kind: "draft" })}
-            disabled={!workspace.contacts.length}
+          <button
+            className="workspace-switch"
+            aria-label="Switch workspace"
+            onClick={() => setManageWorkspaces(true)}
           >
-            <Plus />
-            New message
-          </Button>
-          <nav aria-label="Main navigation">
-            {navigation.map((item) => {
-              const count =
-                item.name === "Approvals"
-                  ? reviewCount
-                  : item.name === "Outbox"
-                    ? queuedCount
-                    : item.name === "Inbox"
-                      ? workspace.quarantine.length
-                      : 0;
-              return (
-                <button
-                  key={item.name}
-                  className={`nav-item ${page === item.name ? "active" : ""}`}
-                  aria-current={page === item.name ? "page" : undefined}
-                  onClick={() => {
-                    if (item.name === "Approvals") setCampaignFilter("");
-                    go(item.name);
-                  }}
-                >
-                  <item.icon size={18} strokeWidth={1.6} />
-                  <span>{item.name}</span>
-                  {count > 0 && <span className="nav-count">{count}</span>}
-                </button>
-              );
-            })}
-          </nav>
-          <div className="sidebar-bottom">
-            <div className="sidebar-summary">
-              <span>{reviewCount} awaiting review</span>
-              <span>{heldCount} approved & held</span>
+            <div className="workspace-initial">
+              {workspace.name.slice(0, 1).toUpperCase()}
             </div>
+            <div>
+              <strong>{workspace.name}</strong>
+              <span>Outreach workspace</span>
+            </div>
+            <ChevronDown size={15} />
+          </button>
+          <button
+            className="new-topic-button"
+            disabled={!workspace.contacts.length}
+            onClick={() => setDialog({ kind: "draft" })}
+          >
+            <Plus size={17} />
+            <span>New message</span>
+          </button>
+          <WorkspaceFolders
+            key={workspace.id}
+            newCampaign={() => setDialog({ kind: "campaign" })}
+          />
+          <div className="sidebar-bottom">
+            <button className="sidebar-utility" onClick={() => go("Inbox")}>
+              <Inbox size={17} />
+              <span>Inbox</span>
+              {reviewCount > 0 && (
+                <span className="count-pill" title="Drafts awaiting review">
+                  {reviewCount}
+                </span>
+              )}
+            </button>
             <button
-              className={`nav-item ${page === "Settings" ? "active" : ""}`}
-              aria-current={page === "Settings" ? "page" : undefined}
+              className={`sidebar-utility ${settingsOpen ? "active" : ""}`}
               onClick={() => go("Settings")}
             >
-              <SettingsIcon size={18} strokeWidth={1.6} />
+              <Settings2 size={17} />
               <span>Settings</span>
             </button>
-            <a
-              className="project-link"
-              href="https://github.com/Unasserted-Labs/dispatch"
-              target="_blank"
-              rel="noreferrer"
-            >
-              DISPATCH v0.1.0
-              <ArrowUpRight size={13} />
-            </a>
+            <div className="sidebar-footer">
+              <span>
+                <span
+                  className={`provider-dot ${settings.app.aiProvider === "Demo" ? "demo" : ""}`}
+                />
+                {settings.app.aiProvider === "Demo"
+                  ? "Demo mode"
+                  : settings.app.aiProvider}
+              </span>
+              <a
+                href="https://github.com/Unasserted-Labs/dispatch"
+                target="_blank"
+                rel="noreferrer"
+                aria-label="DISPATCH on GitHub"
+              >
+                <ArrowUpRight size={15} />
+              </a>
+            </div>
           </div>
         </aside>
-        <main className="main-panel">
-          <div className="topbar">
-            <div className="breadcrumb">
-              <Button
-                className="icon-button mobile-menu"
-                variant="ghost"
-                aria-label="Open navigation"
-                onClick={() => setMobileNav(true)}
-              >
-                <Menu size={19} />
-              </Button>
-              <span>{workspace.name}</span>
-              <ChevronRight size={13} />
-              <strong>{page}</strong>
-            </div>
+        {!layout.sidebarCollapsed && (
+          <ResizeHandle
+            className="sidebar-resize"
+            label="Resize navigation"
+            controls="workspace-navigation"
+            side="left"
+            width={layout.sidebarWidth}
+            minWidth={220}
+            maxWidth={layout.maxSidebarWidth}
+            onResize={layout.resizeSidebar}
+            onReset={layout.resetSidebar}
+            onDragging={layout.setResizing}
+          />
+        )}
+        <div className="workspace-shell">
+          <header className="topbar workspace-chrome">
+            <button
+              className="icon-button desktop-sidebar-toggle"
+              aria-label={
+                layout.sidebarCollapsed
+                  ? "Expand navigation"
+                  : "Collapse navigation"
+              }
+              title={
+                layout.sidebarCollapsed ? "Show navigation" : "Hide navigation"
+              }
+              aria-expanded={!layout.sidebarCollapsed}
+              aria-controls="workspace-navigation"
+              onClick={layout.toggleSidebar}
+            >
+              {layout.sidebarCollapsed ? (
+                <PanelLeftOpen size={19} />
+              ) : (
+                <PanelLeftClose size={19} />
+              )}
+            </button>
+            <button
+              className="icon-button mobile-menu"
+              aria-label="Open navigation"
+              onClick={() => setMobileNav(true)}
+            >
+              <Menu size={19} />
+            </button>
+            <nav className="primary-navigation" aria-label="Workspace view">
+              {navigation.map((item) => (
+                <button
+                  key={item.name}
+                  aria-current={page === item.name ? "page" : undefined}
+                  className={page === item.name ? "active" : ""}
+                  onClick={() => go(item.name)}
+                >
+                  <item.icon size={16} />
+                  {item.name}
+                </button>
+              ))}
+            </nav>
             <div className="topbar-actions">
               <Badge tone={capture ? "neutral" : "warning"}>
                 {capture ? "Local capture" : "Live email"}
               </Badge>
-              <Button
+              <button
                 className="icon-button"
-                variant="ghost"
                 disabled={busy}
                 aria-label="Refresh workspace"
                 title="Refresh workspace"
                 onClick={() => void run(refresh)}
               >
-                <RefreshCw size={15} className={busy ? "rotating" : ""} />
-              </Button>
-            </div>
-          </div>
-          {notice && (
-            <div
-              className={`notice ${notice.error ? "error" : ""}`}
-              role={notice.error ? "alert" : "status"}
-            >
-              {notice.error ? <CircleAlert size={17} /> : <Check size={17} />}
-              <span>{notice.text}</span>
-              <Button
-                variant="ghost"
-                className="icon-button"
-                aria-label="Dismiss notification"
-                onClick={() => setNotice(null)}
-              >
-                <X size={16} />
-              </Button>
-            </div>
-          )}
-          <header className="page-header">
-            <div>
-              <p className="eyebrow">YOUR COMMUNICATIONS WORKSPACE</p>
-              <h1>{page}</h1>
-              <p>{descriptions[page]}</p>
-            </div>
-            <div className="page-actions">
-              {page === "Contacts" && (
-                <Button
-                  variant="primary"
-                  onClick={() => setDialog({ kind: "contact" })}
-                >
-                  <Plus />
-                  Add contact
-                </Button>
-              )}
-              {page === "Groups" && (
-                <Button
-                  variant="primary"
-                  onClick={() => setDialog({ kind: "group" })}
-                >
-                  <Plus />
-                  New group
-                </Button>
-              )}
-              {page === "Campaigns" && (
-                <Button
-                  variant="primary"
-                  disabled={!workspace.groups.length}
-                  onClick={() => setDialog({ kind: "campaign" })}
-                >
-                  <Plus />
-                  New campaign
-                </Button>
-              )}
-              {page === "Inbox" && capture && (
-                <Button onClick={() => setDialog({ kind: "simulate" })}>
-                  Test incoming
-                </Button>
-              )}
+                <RefreshCw size={17} className={busy ? "spin" : ""} />
+              </button>
             </div>
           </header>
-          <div className={`page-body page-${page.toLowerCase()}`}>
-            {page === "Inbox" && <InboxView open={setDialog} navigate={go} />}
-            {page === "Approvals" && (
-              <ApprovalsView
-                open={setDialog}
-                campaignFilter={campaignFilter}
-                setCampaignFilter={setCampaignFilter}
-              />
-            )}
-            {page === "Contacts" && <ContactsView open={setDialog} />}
-            {page === "Groups" && <GroupsView open={setDialog} />}
-            {page === "Campaigns" && (
-              <CampaignsView
-                open={setDialog}
-                review={reviewCampaign}
-                navigate={go}
-              />
-            )}
-            {page === "Outbox" && <OutboxView open={setDialog} />}
-            {page === "Settings" && <SettingsView open={setDialog} />}
+          <div className="workspace-body">
+            <main className="main-panel">
+              <header className="topic-header compact-topic-header">
+                <div className="topic-heading-toolbar">
+                  <div className="topic-title-row">
+                    <h1>{page}</h1>
+                  </div>
+                  <div className="topic-actions">
+                    {page === "Contacts" && (
+                      <Button
+                        variant="primary"
+                        onClick={() => setDialog({ kind: "contact" })}
+                      >
+                        <Plus />
+                        Add contact
+                      </Button>
+                    )}
+                    {page === "Campaigns" && (
+                      <Button
+                        variant="primary"
+                        onClick={() => setDialog({ kind: "campaign" })}
+                      >
+                        <Plus />
+                        New campaign
+                      </Button>
+                    )}
+                    {page === "Inbox" && capture && (
+                      <Button onClick={() => setDialog({ kind: "simulate" })}>
+                        Test incoming
+                      </Button>
+                    )}
+                  </div>
+                </div>
+                <p className="topic-description">{descriptions[page]}</p>
+              </header>
+              <div
+                className={`page-body page-${page.toLowerCase()}`}
+                key={workspace.id}
+              >
+                {page === "Inbox" && (
+                  <InboxView open={setDialog} navigate={go} />
+                )}
+                {page === "Contacts" && <ContactsView open={setDialog} />}
+                {page === "Campaigns" && (
+                  <CampaignsView
+                    open={setDialog}
+                    review={reviewCampaign}
+                    navigate={go}
+                  />
+                )}
+              </div>
+              <footer className="main-statusbar">
+                <span>
+                  <span className="live-dot" />
+                  {capture
+                    ? "Local capture · email is not sent"
+                    : `Sending from ${settings.mail.from}`}
+                </span>
+                <span>
+                  {settings.mail.receiveEnabled
+                    ? "Inbox monitoring enabled"
+                    : "Inbox monitoring off"}
+                </span>
+              </footer>
+            </main>
           </div>
-          <footer className="statusbar">
-            <span className="status-indicator" />
-            <span>
-              {capture
-                ? "Messages stay on this computer"
-                : `Sending from ${settings.mail.from}`}
-            </span>
-            <span className="status-spacer" />
-            <span>
-              {settings.mail.receiveEnabled
-                ? "Inbox monitoring enabled"
-                : "Inbox monitoring off"}
-            </span>
-          </footer>
-        </main>
+        </div>
+        {settingsOpen && (
+          <GlobalSettings
+            key={workspace.id}
+            open={setDialog}
+            onClose={() => setSettingsOpen(false)}
+          />
+        )}
+        {manageWorkspaces && (
+          <WorkspacesDialog onClose={() => setManageWorkspaces(false)} />
+        )}
+        {notice && (
+          <div
+            className={`toast ${notice.error ? "error" : ""}`}
+            role={notice.error ? "alert" : "status"}
+          >
+            {notice.error ? <CircleAlert size={17} /> : <Check size={17} />}
+            <span>{notice.text}</span>
+            <button
+              className="icon-button"
+              aria-label="Dismiss notification"
+              onClick={() => setNotice(null)}
+            >
+              <X size={16} />
+            </button>
+          </div>
+        )}
         {dialog && (
           <Dialogs
             key={`${workspace.id}:${dialog.kind}:${"draft" in dialog ? dialog.draft?.id || "new" : "contact" in dialog ? dialog.contact?.id || "new" : "group" in dialog ? dialog.group?.id || "new" : "new"}`}

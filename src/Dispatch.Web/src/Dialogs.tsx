@@ -4,6 +4,7 @@ import { Check, Copy, Send } from "lucide-react";
 import { Badge, Button, Field, Modal } from "@unasserted/ui";
 import { api } from "./api";
 import { useApp } from "./context";
+import { ContactReviewDialog } from "./ContactReview";
 import type {
   Campaign,
   Contact,
@@ -12,6 +13,8 @@ import type {
   Draft,
   Grant,
   Workspace,
+  ContactFilterCriteria,
+  SavedFilter,
 } from "./types";
 import {
   dateInput,
@@ -20,6 +23,7 @@ import {
   matches,
   splitList,
   terminal,
+  contactFilterCriteria,
 } from "./types";
 
 const submit = (event: FormEvent, task: () => Promise<unknown>) => {
@@ -56,7 +60,15 @@ export function Dialogs({
     case "group":
       return <GroupDialog group={dialog.group} onClose={onClose} />;
     case "campaign":
-      return <CampaignDialog onClose={onClose} />;
+      return <CampaignDialog dialog={dialog} onClose={onClose} />;
+    case "reviewContacts":
+      return (
+        <ContactReviewDialog contactIds={dialog.contactIds} onClose={onClose} />
+      );
+    case "addToCampaign":
+      return <AddToCampaignDialog dialog={dialog} onClose={onClose} />;
+    case "saveFilter":
+      return <SaveFilterDialog dialog={dialog} onClose={onClose} />;
     case "draft":
       return <DraftDialog dialog={dialog} onClose={onClose} />;
     case "release":
@@ -94,8 +106,6 @@ function ContactDialog({
     summary: contact?.summary || "",
     relationshipNotes: contact?.relationshipNotes || "",
     sources: contact?.sources.join("\n") || "",
-    contactBasis: contact?.contactBasis || "Unknown",
-    basisNote: contact?.basisNote || "",
   });
   const set = (key: keyof typeof form, value: string) =>
     setForm((old) => ({ ...old, [key]: value }));
@@ -113,7 +123,7 @@ function ContactDialog({
           .filter(Boolean),
       },
       contact
-        ? "Contact updated. Related drafts require a fresh review."
+        ? "Contact updated. Review is preserved for notes and tags; changes to recipient identity require fresh review."
         : "Contact created.",
     );
     if (saved) onClose();
@@ -210,31 +220,11 @@ function ContactDialog({
               onChange={(e) => set("relationshipNotes", e.target.value)}
             />
           </Field>
-          <div className="field-grid">
-            <Field label="Contact basis">
-              <select
-                value={form.contactBasis}
-                onChange={(e) => set("contactBasis", e.target.value)}
-              >
-                <option value="Unknown">Needs review</option>
-                <option value="Invited">Invites relevant submissions</option>
-                <option value="OptedIn">Opted in</option>
-                <option value="ExistingRelationship">
-                  Existing relationship
-                </option>
-              </select>
-            </Field>
-            <Field
-              label="Basis note"
-              hint="Record the invitation, permission, or relationship."
-            >
-              <input
-                required={form.contactBasis !== "Unknown"}
-                maxLength={2000}
-                value={form.basisNote}
-                onChange={(e) => set("basisNote", e.target.value)}
-              />
-            </Field>
+          <div className="inline-note">
+            Profile information and outreach review are separate. After saving,
+            use <strong>Review contact</strong> to verify the evidence and
+            record your outreach decision. You can draft messages before that
+            decision.
           </div>
           {contact?.suppressed && (
             <div className="inline-note">
@@ -407,31 +397,65 @@ function GroupDialog({
   );
 }
 
-function CampaignDialog({ onClose }: { onClose: () => void }) {
-  const { workspace, mutate, busy } = useApp();
-  const [form, setForm] = useState({
-    name: "",
-    groupId: workspace.groups[0]?.id || "",
-    instructions: "",
-    subjectTemplate: "",
-    bodyTemplate: "",
-  });
-  const set = (key: keyof typeof form, value: string) =>
-    setForm((old) => ({ ...old, [key]: value }));
+function CampaignDialog({
+  dialog,
+  onClose,
+}: {
+  dialog: Extract<DialogState, { kind: "campaign" }>;
+  onClose: () => void;
+}) {
+  const {
+    workspace,
+    mutate,
+    busy,
+    selectCampaign,
+    navigate,
+    selectedFolderId,
+  } = useApp();
+  const [name, setName] = useState("");
+  const [instructions, setInstructions] = useState("");
+  const [subjectTemplate, setSubjectTemplate] = useState("");
+  const [bodyTemplate, setBodyTemplate] = useState("");
+  const [ids, setIds] = useState<string[]>(dialog.contactIds || []);
+  const [folderId, setFolderId] = useState(selectedFolderId || "");
+  const [created, setCreated] = useState<Campaign | null>(null);
   async function save() {
-    if (
-      await mutate(
-        "create_campaign",
-        form,
-        "Campaign created. Preview the audience before preparing drafts.",
-      )
-    )
-      onClose();
+    const campaign =
+      created ||
+      (await mutate<Campaign>("create_campaign", {
+        name,
+        instructions,
+        subjectTemplate,
+        bodyTemplate,
+        contactIds: ids,
+        folderId: folderId || null,
+      }));
+    if (!campaign) return;
+    setCreated(campaign);
+    if (dialog.draftIds?.length) {
+      const attached = await mutate<Campaign>(
+        "upsert_campaign_drafts",
+        {
+          campaignId: campaign.id,
+          version: campaign.version,
+          items: dialog.draftIds.map((id) => ({
+            id,
+            version: workspace.drafts.find((d) => d.id === id)?.version,
+            contactId: workspace.drafts.find((d) => d.id === id)?.contactId,
+          })),
+        },
+        "Existing drafts attached without regenerating their text.",
+      );
+      if (!attached) return;
+    }
+    selectCampaign(campaign.id);
+    navigate("Campaigns");
+    onClose();
   }
   return (
     <Modal
       title="New campaign"
-      description="Choose an audience, give it a purpose, and prepare messages for review."
+      description="Start with contacts or drafts. Review and delivery can come later."
       onClose={onClose}
       wide
     >
@@ -443,60 +467,337 @@ function CampaignDialog({ onClose }: { onClose: () => void }) {
                 autoFocus
                 required
                 maxLength={160}
-                value={form.name}
-                onChange={(e) => set("name", e.target.value)}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
               />
             </Field>
-            <Field label="Target group">
+            <Field label="Campaign folder">
               <select
-                required
-                value={form.groupId}
-                onChange={(e) => set("groupId", e.target.value)}
+                value={folderId}
+                onChange={(e) => setFolderId(e.target.value)}
               >
-                <option value="" disabled>
-                  Select a group
-                </option>
-                {workspace.groups.map((g) => (
-                  <option value={g.id} key={g.id}>
-                    {g.name}
+                <option value="">Workspace root</option>
+                {(workspace.folders || []).map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.name}
                   </option>
                 ))}
               </select>
             </Field>
           </div>
-          <Field
-            label="Campaign instructions"
-            hint="Context for agents preparing replies: your objective, relevant facts, and commitments."
-          >
+          <Field label="Campaign instructions">
             <textarea
               maxLength={6000}
-              value={form.instructions}
-              onChange={(e) => set("instructions", e.target.value)}
+              rows={3}
+              value={instructions}
+              onChange={(e) => setInstructions(e.target.value)}
+              placeholder="Purpose, context, and commitments for this campaign."
             />
           </Field>
-          <Field label="Subject template">
-            <input
-              required
-              maxLength={300}
-              value={form.subjectTemplate}
-              onChange={(e) => set("subjectTemplate", e.target.value)}
-            />
-          </Field>
-          <Field
-            label="Message template"
-            hint="Supported variables: {{name}}, {{language}}, {{region}}. Templates are expanded as written; an agent can personalize each draft before you approve it."
-          >
-            <textarea
-              required
-              rows={8}
-              maxLength={20000}
-              value={form.bodyTemplate}
-              onChange={(e) => set("bodyTemplate", e.target.value)}
-              placeholder={"Hi {{name}},\n\n"}
-            />
-          </Field>
+          <details className="campaign-members-picker" open={ids.length === 0}>
+            <summary>{ids.length} contacts selected</summary>
+            <div className="check-list">
+              {workspace.contacts.map((c) => (
+                <label className="check-row" key={c.id}>
+                  <input
+                    type="checkbox"
+                    checked={ids.includes(c.id)}
+                    onChange={(e) =>
+                      setIds(
+                        e.target.checked
+                          ? [...ids, c.id]
+                          : ids.filter((id) => id !== c.id),
+                      )
+                    }
+                  />
+                  <span>
+                    {c.name}
+                    <small>{c.email}</small>
+                  </span>
+                </label>
+              ))}
+            </div>
+          </details>
+          <details className="optional-template-fields">
+            <summary>Optional message template</summary>
+            <div className="form-fields flush">
+              <Field label="Subject template">
+                <input
+                  maxLength={300}
+                  value={subjectTemplate}
+                  onChange={(e) => setSubjectTemplate(e.target.value)}
+                />
+              </Field>
+              <Field
+                label="Message template"
+                hint="Optional. Use {{name}}, {{language}}, and {{region}}, or attach drafts prepared elsewhere."
+              >
+                <textarea
+                  rows={6}
+                  maxLength={20000}
+                  value={bodyTemplate}
+                  onChange={(e) => setBodyTemplate(e.target.value)}
+                />
+              </Field>
+            </div>
+          </details>
+          <p className="field-hint">
+            No group, mailbox, or AI account is required to prepare this
+            campaign. Contacts awaiting review remain visible as campaign work.
+          </p>
         </div>
         <Footer onClose={onClose} busy={busy} label="Create campaign" />
+      </form>
+    </Modal>
+  );
+}
+
+function AddToCampaignDialog({
+  dialog,
+  onClose,
+}: {
+  dialog: Extract<DialogState, { kind: "addToCampaign" }>;
+  onClose: () => void;
+}) {
+  const {
+    workspace,
+    mutate,
+    busy,
+    selectCampaign,
+    navigate,
+    selectedFolderId,
+  } = useApp();
+  const campaigns = workspace.campaigns.filter((c) => c.state !== "Released");
+  const [target, setTarget] = useState(
+    dialog.campaignId || campaigns[0]?.id || "new",
+  );
+  const [name, setName] = useState("");
+  const [created, setCreated] = useState<Campaign | null>(null);
+  const contacts = [
+    ...new Set([
+      ...dialog.contactIds,
+      ...(dialog.draftIds || [])
+        .map((id) => workspace.drafts.find((d) => d.id === id)?.contactId)
+        .filter((id): id is string => !!id),
+    ]),
+  ];
+  async function save() {
+    let campaign = created || workspace.campaigns.find((c) => c.id === target);
+    if (!campaign) {
+      campaign = await mutate<Campaign>("create_campaign", {
+        name,
+        contactIds: contacts,
+        folderId: selectedFolderId || null,
+      });
+      if (!campaign) return;
+      setCreated(campaign);
+    } else if (
+      contacts.some(
+        (id) => !(campaign!.contactIds || campaign!.audience).includes(id),
+      )
+    ) {
+      const updated = await mutate<Campaign>("add_campaign_contacts", {
+        campaignId: campaign.id,
+        version: campaign.version,
+        contactIds: contacts,
+      });
+      if (!updated) return;
+      campaign = updated;
+      setCreated(campaign);
+    }
+    if (dialog.draftIds?.length) {
+      const attached = await mutate(
+        "upsert_campaign_drafts",
+        {
+          campaignId: campaign.id,
+          version: campaign.version,
+          items: dialog.draftIds.map((id) => ({
+            id,
+            version: workspace.drafts.find((d) => d.id === id)?.version,
+            contactId: workspace.drafts.find((d) => d.id === id)?.contactId,
+          })),
+        },
+        "Drafts attached with their existing text.",
+      );
+      if (!attached) return;
+    }
+    selectCampaign(campaign.id);
+    navigate("Campaigns");
+    onClose();
+  }
+  return (
+    <Modal
+      title="Add to campaign"
+      description={`${contacts.length} contacts${dialog.draftIds?.length ? ` and ${dialog.draftIds.length} existing drafts` : ""}. Review decisions and message text stay with each contact.`}
+      onClose={onClose}
+    >
+      <form onSubmit={(e) => submit(e, save)}>
+        <div className="form-fields">
+          <Field label="Choose campaign">
+            <select
+              value={target}
+              disabled={!!created}
+              onChange={(e) => setTarget(e.target.value)}
+            >
+              <option value="new">Create a new campaign</option>
+              {campaigns.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+          {target === "new" && (
+            <Field label="New campaign name">
+              <input
+                required
+                maxLength={160}
+                disabled={!!created}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
+            </Field>
+          )}
+          <div className="selected-contact-preview">
+            {contacts.map((id) => {
+              const c = workspace.contacts.find((c) => c.id === id);
+              return (
+                <div key={id}>
+                  <strong>{c?.name}</strong>
+                  <small>{c?.email}</small>
+                </div>
+              );
+            })}
+          </div>
+          <p className="field-hint">
+            You can add contacts that still need review. Campaign membership
+            locks when delivery is first released.
+          </p>
+        </div>
+        <Footer
+          onClose={onClose}
+          busy={busy}
+          label={
+            dialog.draftIds?.length ? "Attach existing drafts" : "Add contacts"
+          }
+        />
+      </form>
+    </Modal>
+  );
+}
+
+function SaveFilterDialog({
+  dialog,
+  onClose,
+}: {
+  dialog: Extract<DialogState, { kind: "saveFilter" }>;
+  onClose: () => void;
+}) {
+  const { mutate, busy } = useApp();
+  const [name, setName] = useState(dialog.filter?.name || "");
+  const [criteria, setCriteria] = useState<ContactFilterCriteria>(() =>
+    contactFilterCriteria(dialog.criteria || dialog.filter),
+  );
+  const [lists, setLists] = useState(() =>
+    Object.fromEntries(
+      (["tagsAll", "tagsAny", "tagsNone", "regions", "languages"] as const).map(
+        (key) => [key, criteria[key].join(", ")],
+      ),
+    ),
+  );
+  const field = (
+    key: "tagsAll" | "tagsAny" | "tagsNone" | "regions" | "languages",
+    label: string,
+  ) => (
+    <Field label={label}>
+      <input
+        value={lists[key]}
+        onChange={(e) => setLists((old) => ({ ...old, [key]: e.target.value }))}
+      />
+    </Field>
+  );
+  async function save() {
+    if (
+      await mutate<SavedFilter>(
+        "save_filter",
+        {
+          ...criteria,
+          ...Object.fromEntries(
+            Object.entries(lists).map(([key, value]) => [
+              key,
+              splitList(value),
+            ]),
+          ),
+          name,
+          ...(dialog.filter
+            ? { id: dialog.filter.id, version: dialog.filter.version }
+            : {}),
+        },
+        "Contact filter saved.",
+      )
+    )
+      onClose();
+  }
+  return (
+    <Modal
+      title={dialog.filter ? "Edit saved filter" : "Save contact filter"}
+      description="Saved filters are reusable contact searches. Campaigns retain their own selected contacts."
+      onClose={onClose}
+    >
+      <form onSubmit={(e) => submit(e, save)}>
+        <div className="form-fields">
+          <Field label="Filter name">
+            <input
+              autoFocus
+              required
+              maxLength={160}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+          </Field>
+          <Field label="Search text">
+            <input
+              value={criteria.query}
+              onChange={(e) =>
+                setCriteria((old) => ({ ...old, query: e.target.value }))
+              }
+            />
+          </Field>
+          {field("tagsAll", "All of these tags")}
+          {field("tagsAny", "Any of these tags")}
+          {field("tagsNone", "Exclude these tags")}
+          <div className="field-grid">
+            {field("regions", "Regions")}
+            {field("languages", "Languages")}
+          </div>
+          <p className="field-hint">
+            Separate values with commas. Review-state, suppression, and any
+            explicit contact restrictions from your search are retained.
+          </p>
+        </div>
+        <footer className="form-footer">
+          {dialog.filter && (
+            <Button
+              variant="ghost"
+              disabled={busy}
+              onClick={() =>
+                void mutate(
+                  "delete_filter",
+                  { id: dialog.filter!.id, version: dialog.filter!.version },
+                  "Saved filter deleted.",
+                ).then((result) => {
+                  if (result) onClose();
+                })
+              }
+            >
+              Delete filter
+            </Button>
+          )}
+          <Button onClick={onClose}>Cancel</Button>
+          <Button type="submit" variant="primary" disabled={busy}>
+            Save filter
+          </Button>
+        </footer>
       </form>
     </Modal>
   );
@@ -545,7 +846,32 @@ function DraftDialog({
       body,
       notBefore: schedule ? new Date(schedule).toISOString() : null,
     };
-    if (await mutate("save_draft", input, "Draft saved for review.")) onClose();
+    if (!d && dialog.campaignId) {
+      const campaign = workspace.campaigns.find(
+        (c) => c.id === dialog.campaignId,
+      );
+      if (
+        campaign &&
+        (await mutate(
+          "upsert_campaign_drafts",
+          {
+            campaignId: campaign.id,
+            version: campaign.version,
+            items: [
+              {
+                contactId,
+                subject,
+                body,
+                notBefore: schedule ? new Date(schedule).toISOString() : null,
+              },
+            ],
+          },
+          "Campaign draft saved for review.",
+        ))
+      )
+        onClose();
+    } else if (await mutate("save_draft", input, "Draft saved for review."))
+      onClose();
   }
   return (
     <Modal
@@ -596,7 +922,7 @@ function DraftDialog({
           )}
           {contact && !eligible(contact) && (
             <div className="inline-note">
-              You can prepare this draft now. Review the contact's basis before
+              You can prepare this draft now. Review the contact before
               approving outreach.
             </div>
           )}
@@ -863,42 +1189,30 @@ function SimulateDialog({
 }
 
 function GrantDialog({ onClose }: { onClose: () => void }) {
+  type CreatedGrant = Grant & {
+    token: string;
+    configuration?: Record<string, unknown> | null;
+    warning?: string;
+  };
   const { workspace, run, refresh, busy } = useApp();
   const [name, setName] = useState("");
   const [canWrite, setCanWrite] = useState(true);
-  const [created, setCreated] = useState<(Grant & { token: string }) | null>(
-    null,
-  );
+  const [created, setCreated] = useState<CreatedGrant | null>(null);
   const [copied, setCopied] = useState(false);
   async function create() {
     const result = await run(async () => {
-      const g = await api<Grant & { token: string }>(
-        "/api/connections",
-        "POST",
-        { workspaceId: workspace.id, name, canWrite },
-      );
+      const g = await api<CreatedGrant>("/api/connections", "POST", {
+        workspaceId: workspace.id,
+        name,
+        canWrite,
+      });
       await refresh();
       return g;
     });
     if (result) setCreated(result);
   }
-  const config = created
-    ? JSON.stringify(
-        {
-          mcpServers: {
-            dispatch: {
-              command: "/path/to/Dispatch",
-              args: ["--mcp"],
-              env: {
-                DISPATCH_URL: "http://127.0.0.1:5288",
-                DISPATCH_AGENT_TOKEN: created.token,
-              },
-            },
-          },
-        },
-        null,
-        2,
-      )
+  const config = created?.configuration
+    ? JSON.stringify(created.configuration, null, 2)
     : "";
   return (
     <Modal
@@ -913,15 +1227,27 @@ function GrantDialog({ onClose }: { onClose: () => void }) {
     >
       {created ? (
         <>
-          <div className="form-fields">
-            <div className="inline-note">
-              Replace <code>/path/to/Dispatch</code> with your standalone
-              executable path (<code>Dispatch.exe</code> on Windows). Keep
-              DISPATCH running. Store the token in your agent client’s private
-              configuration.
-            </div>
-            <pre className="secret-config">{config}</pre>
+          <div className="form-fields agent-secret-card">
+            {config ? (
+              <>
+                <div className="inline-note">
+                  Add this configuration to your agent client and keep DISPATCH
+                  running. It contains a private token for this workspace.
+                </div>
+                <pre className="secret-config agent-configuration">
+                  {config}
+                </pre>
+              </>
+            ) : (
+              <div className="inline-error" role="alert">
+                This connection was created, but DISPATCH could not determine
+                its launch command. Open the standalone application and create a
+                new connection, then revoke this unused connection in Settings.
+                {created.warning && <p>{created.warning}</p>}
+              </div>
+            )}
             <Button
+              disabled={!config}
               onClick={() =>
                 void run(async () => {
                   await navigator.clipboard.writeText(config);
@@ -962,7 +1288,7 @@ function GrantDialog({ onClose }: { onClose: () => void }) {
               <span>
                 Allow preparation
                 <small>
-                  Create and edit contacts, groups, campaigns, and drafts.
+                  Create and edit contacts, filters, campaigns, and drafts.
                   Uncheck for read-only access.
                 </small>
               </span>

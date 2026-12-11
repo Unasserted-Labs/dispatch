@@ -1,15 +1,21 @@
 import { useEffect, useState } from "react";
 import {
   ArrowUpRight,
+  CheckCircle2,
+  KeyRound,
+  Link2,
+  Settings2,
+  History,
+  Palette,
   Laptop,
   Moon,
-  Plus,
-  ShieldCheck,
   Sun,
 } from "lucide-react";
-import { applyTheme, Badge, Button, Field, readTheme } from "@unasserted/ui";
-import type { ThemeMode } from "@unasserted/ui";
+import { Badge, Button, Field } from "@unasserted/ui";
+import { applyTheme, readTheme } from "./theme";
+import type { ThemeMode } from "./theme";
 import { api } from "./api";
+import { AgentConnections } from "./AgentConnections";
 import { useApp } from "./context";
 import type { OpenDialog, Settings } from "./types";
 import { formatDate } from "./types";
@@ -72,7 +78,17 @@ export function SettingsView({ open }: { open: OpenDialog }) {
     const result = await run(() =>
       api<{ url: string }>("/auth/start", "POST", { switchAccount }),
     );
-    if (result) window.location.assign(result.url);
+    if (result) {
+      const destination = new URL(result.url);
+      if (
+        destination.protocol !== "https:" ||
+        destination.hostname !== "auth.openai.com"
+      ) {
+        setModelError("The sign-in URL is not an official OpenAI endpoint.");
+        return;
+      }
+      window.location.assign(destination.href);
+    }
   }
   const nav = [
     "Workspace",
@@ -82,19 +98,30 @@ export function SettingsView({ open }: { open: OpenDialog }) {
     "Activity",
   ];
   return (
-    <div className="settings-layout">
-      <nav className="settings-nav" aria-label="Settings categories">
+    <div className="global-settings-layout">
+      <nav className="global-settings-nav" aria-label="Settings categories">
         {nav.map((item) => (
           <button
             className={item === section ? "active" : ""}
             key={item}
             onClick={() => setSection(item)}
           >
+            {item === "Workspace" ? (
+              <Settings2 size={17} />
+            ) : item === "AI & mailbox" ? (
+              <KeyRound size={17} />
+            ) : item === "Agent connections" ? (
+              <Link2 size={17} />
+            ) : item === "Appearance" ? (
+              <Palette size={17} />
+            ) : (
+              <History size={17} />
+            )}
             {item}
           </button>
         ))}
       </nav>
-      <div className="settings-content">
+      <div className="global-settings-content">
         {section === "Workspace" && (
           <section>
             <h2>Workspace</h2>
@@ -142,10 +169,15 @@ export function SettingsView({ open }: { open: OpenDialog }) {
           <>
             <section>
               <h2>AI & mailbox</h2>
-              <p className="muted">
-                Choose how incoming messages become drafts for your review.
-              </p>
-              <div className="account-card">
+              <p>Choose how incoming messages become drafts for your review.</p>
+              <div className="note-card">
+                <p>
+                  Import contacts, prepare campaigns, write messages, and review
+                  work immediately. Configure a mailbox when you are ready for
+                  delivery or incoming mail.
+                </p>
+              </div>
+              <div className="auth-card dispatch-account-card">
                 <div>
                   <span className="eyebrow">CHATGPT ACCOUNT</span>
                   <h3>
@@ -179,9 +211,9 @@ export function SettingsView({ open }: { open: OpenDialog }) {
                     )}
                   </div>
                 </div>
-                <div className="account-actions">
+                <div className="dispatch-account-actions">
                   <Button disabled={busy} onClick={() => void connect(false)}>
-                    Continue with ChatGPT
+                    Sign in with ChatGPT
                   </Button>
                   {settings.chatGpt.connected && (
                     <>
@@ -300,7 +332,7 @@ export function SettingsView({ open }: { open: OpenDialog }) {
                       </div>
                       {!settings.chatGpt.planEnabled && (
                         <div className="inline-note">
-                          Continue with ChatGPT to grant eligible plan usage,
+                          Sign in with ChatGPT to grant eligible plan usage,
                           then choose a model. An identity-only sign-in cannot
                           prepare AI replies.
                         </div>
@@ -419,75 +451,18 @@ export function SettingsView({ open }: { open: OpenDialog }) {
             </section>
           </>
         )}
-        {section === "Agent connections" && (
-          <section>
-            <div className="section-title">
-              <div>
-                <h2>Agent connections</h2>
-                <p className="muted">
-                  Give your agent a scoped way to prepare work.
-                </p>
-              </div>
-              <Button variant="primary" onClick={() => open({ kind: "grant" })}>
-                <Plus />
-                New connection
-              </Button>
-            </div>
-            <div className="inline-note">
-              <ShieldCheck size={17} /> Connections are limited to one
-              workspace. Agents can read or prepare; you approve and release
-              messages.
-            </div>
-            <div className="connection-list">
-              {settings.grants.length ? (
-                settings.grants.map((g) => (
-                  <article key={g.id}>
-                    <div>
-                      <strong>{g.name}</strong>
-                      <small>
-                        {workspaces.find((w) => w.id === g.workspaceId)?.name ||
-                          "Workspace"}{" "}
-                        · {g.canWrite ? "Read & prepare" : "Read only"}
-                      </small>
-                    </div>
-                    <Badge>{g.revoked ? "Revoked" : "Active"}</Badge>
-                    {!g.revoked && (
-                      <Button
-                        className="small"
-                        disabled={busy}
-                        onClick={() =>
-                          void run(async () => {
-                            await api(
-                              `/api/connections/${encodeURIComponent(g.id)}`,
-                              "DELETE",
-                            );
-                            await refresh();
-                            return true;
-                          }, "Agent connection revoked.")
-                        }
-                      >
-                        Revoke
-                      </Button>
-                    )}
-                  </article>
-                ))
-              ) : (
-                <p className="inline-empty">No agents connected yet.</p>
-              )}
-            </div>
-            <p className="muted small-text">
-              New connections are created for <strong>{workspace.name}</strong>.
-              Switch workspaces to connect an agent elsewhere.
-            </p>
-          </section>
-        )}
+        {section === "Agent connections" && <AgentConnections open={open} />}
         {section === "Appearance" && (
           <section>
             <h2>Appearance</h2>
             <p className="muted">
-              A familiar workspace across Unasserted tools.
+              Your display preference applies to every workspace on this device.
             </p>
-            <div className="theme-options">
+            <div
+              className="theme-options"
+              role="group"
+              aria-label="Color theme"
+            >
               {(
                 [
                   { value: "light", label: "Light", icon: Sun },
@@ -506,6 +481,14 @@ export function SettingsView({ open }: { open: OpenDialog }) {
                 >
                   <item.icon size={23} />
                   <strong>{item.label}</strong>
+                  <small>
+                    {item.value === "system"
+                      ? "Follow your device"
+                      : item.value === "light"
+                        ? "White canvas, dark ink"
+                        : "Dark canvas, soft white"}
+                  </small>
+                  {theme === item.value && <CheckCircle2 size={16} />}
                 </button>
               ))}
             </div>
