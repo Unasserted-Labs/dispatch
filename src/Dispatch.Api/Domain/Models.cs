@@ -1,14 +1,22 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
 namespace Dispatch.Domain;
 
 public sealed class Workspace
 {
-    public int SchemaVersion { get; set; } = 1;
+    public int SchemaVersion { get; set; } = 2;
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string Name { get; set; } = "My workspace";
     public string Instructions { get; set; } = "";
     public long Revision { get; set; }
     public List<Contact> Contacts { get; set; } = [];
     public List<ContactGroup> Groups { get; set; } = [];
+    public List<SavedFilter> SavedFilters { get; set; } = [];
+    public List<CampaignFolder> Folders { get; set; } = [];
+    public List<ContactReviewProposal> ContactReviewProposals { get; set; } = [];
+    public List<ContactReviewDecision> ContactReviewHistory { get; set; } = [];
+    public List<string> MigrationNotices { get; set; } = [];
     public List<Campaign> Campaigns { get; set; } = [];
     public List<Conversation> Threads { get; set; } = [];
     public List<Letter> Messages { get; set; } = [];
@@ -17,11 +25,13 @@ public sealed class Workspace
     public List<InboxItem> Quarantine { get; set; } = [];
     public List<ReplyJob> ReplyJobs { get; set; } = [];
     public List<AuditEntry> Audit { get; set; } = [];
+    [JsonExtensionData] public Dictionary<string, JsonElement>? AdditionalData { get; set; }
 }
 public abstract class Record
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public int Version { get; set; } = 1;
+    [JsonExtensionData] public Dictionary<string, JsonElement>? AdditionalData { get; set; }
 }
 public sealed class Contact : Record
 {
@@ -37,6 +47,56 @@ public sealed class Contact : Record
     public string ContactBasis { get; set; } = "Unknown";
     public string BasisNote { get; set; } = "";
     public bool Suppressed { get; set; }
+    public string AddressStatus { get; set; } = "Unverified";
+    public string SubmissionPreference { get; set; } = "Unknown";
+    public string SubmissionRestrictions { get; set; } = "";
+    public string OutreachAuthorization { get; set; } = "Unreviewed";
+    public List<ReviewEvidence> ReviewEvidence { get; set; } = [];
+    public string ReviewNote { get; set; } = "";
+    public DateTimeOffset? ReviewedAt { get; set; }
+    public string? ReviewedBy { get; set; }
+    public string SuppressionReason { get; set; } = "";
+    public int PolicyVersion { get; set; } = 1;
+}
+public sealed record ReviewEvidence(string Url, string Note);
+public sealed record ContactReviewDecision(string ContactId, string Actor, DateTimeOffset At, JsonElement Decision);
+public sealed class ContactReviewProposal : Record
+{
+    public string ContactId { get; set; } = "";
+    public int ContactVersion { get; set; }
+    public string Email { get; set; } = "";
+    public string AddressStatus { get; set; } = "Unverified";
+    public string SubmissionPreference { get; set; } = "Unknown";
+    public string SubmissionRestrictions { get; set; } = "";
+    public List<ReviewEvidence> Evidence { get; set; } = [];
+    public string Summary { get; set; } = "";
+    public string Status { get; set; } = "Pending";
+    public string ProposedBy { get; set; } = "";
+    public DateTimeOffset ProposedAt { get; set; } = DateTimeOffset.UtcNow;
+    public string? ReviewedBy { get; set; }
+    public DateTimeOffset? ReviewedAt { get; set; }
+}
+public sealed class SavedFilter : Record
+{
+    public string Name { get; set; } = "";
+    public string Query { get; set; } = "";
+    public string[] TagsAll { get; set; } = [];
+    public string[] TagsAny { get; set; } = [];
+    public string[] TagsNone { get; set; } = [];
+    public string[] Genres { get; set; } = [];
+    public string[] Regions { get; set; } = [];
+    public string[] Languages { get; set; } = [];
+    public string[] AddressStatuses { get; set; } = [];
+    public string[] SubmissionPreferences { get; set; } = [];
+    public string[] OutreachAuthorizations { get; set; } = [];
+    public bool? Suppressed { get; set; }
+    public string[] ContactIds { get; set; } = [];
+    public string? LegacyGroupId { get; set; }
+}
+public sealed class CampaignFolder : Record
+{
+    public string Name { get; set; } = "";
+    public string? ParentId { get; set; }
 }
 public sealed class ContactGroup : Record
 {
@@ -55,6 +115,10 @@ public sealed class Campaign : Record
     public string SubjectTemplate { get; set; } = "";
     public string BodyTemplate { get; set; } = "";
     public string[] Audience { get; set; } = [];
+    public string[] ContactIds { get; set; } = [];
+    public string? FolderId { get; set; }
+    public DateTimeOffset? ReleasedAt { get; set; }
+    public bool LegacyGroupSelection { get; set; }
     public string State { get; set; } = "Planning";
 }
 public sealed class Conversation : Record
@@ -94,6 +158,7 @@ public sealed class Draft : Record
     public string? ApprovedBy { get; set; }
     public DateTimeOffset? ApprovedAt { get; set; }
     public DateTimeOffset? NotBefore { get; set; }
+    public int ApprovalHashVersion { get; set; } = 2;
 }
 public sealed class Delivery : Record
 {

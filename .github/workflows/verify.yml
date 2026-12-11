@@ -61,6 +61,10 @@ jobs:
         env:
           DISPATCH_EXPECT_UI: '1'
         run: python tests/smoke.py
+      - name: Exercise contact review, campaign repair, and schema migration
+        env:
+          PYTHONUTF8: '1'
+        run: python tests/campaign-review-smoke.py
       - name: Exercise browser workflows
         if: runner.os == 'Linux'
         run: |
@@ -74,11 +78,22 @@ jobs:
           DISPATCH_EXECUTABLE: artifacts/${{ matrix.runtime }}/${{ matrix.executable }}
           DISPATCH_EXPECT_UI: '1'
         run: python tests/smoke.py
+      - name: Exercise packaged campaign migration and review
+        env:
+          DISPATCH_EXECUTABLE: artifacts/${{ matrix.runtime }}/${{ matrix.executable }}
+          PYTHONUTF8: '1'
+        run: python tests/campaign-review-smoke.py
       - uses: actions/upload-artifact@v4
         with:
           name: dispatch-${{ matrix.runtime }}
           path: artifacts/${{ matrix.runtime }}/
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always() && runner.os == 'Linux'
+        with:
+          name: dispatch-browser-review
+          path: tests/Dispatch.Browser/test-results/*.png
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

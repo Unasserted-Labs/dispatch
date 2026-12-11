@@ -1,4 +1,5 @@
 <Solution>
   <Project Path="src/Dispatch.Api/Dispatch.Api.csproj" />
   <Project Path="src/Dispatch.AppHost/Dispatch.AppHost.csproj" />
+  <Project Path="src/Dispatch.ServiceDefaults/Dispatch.ServiceDefaults.csproj" />
 </Solution>

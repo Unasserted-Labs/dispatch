@@ -15,6 +15,79 @@ export interface Contact extends Entity {
   contactBasis: string;
   basisNote: string;
   suppressed: boolean;
+  addressStatus: "Unverified" | "Verified" | "Invalid";
+  submissionPreference: "Unknown" | "OpenToPitches" | "OptInOnly" | "NoPitches";
+  outreachAuthorization: "Unreviewed" | "Approved" | "Declined";
+  reviewEvidence: EvidenceReference[];
+  reviewNote: string;
+  submissionRestrictions: string;
+  reviewedAt: string | null;
+  reviewedBy: string | null;
+  suppressionReason: string;
+  policyVersion: number;
+}
+export interface EvidenceReference {
+  url: string;
+  note: string;
+}
+export interface ContactReviewProposal extends Entity {
+  contactId: string;
+  contactVersion: number;
+  email: string;
+  addressStatus: Contact["addressStatus"];
+  submissionPreference: Contact["submissionPreference"];
+  evidence: EvidenceReference[];
+  summary: string;
+  submissionRestrictions: string;
+  status: "Pending" | "Accepted" | "Rejected";
+  proposedBy: string;
+  proposedAt: string;
+  reviewedBy: string | null;
+  reviewedAt: string | null;
+}
+export interface ContactFilterCriteria {
+  query: string;
+  tagsAll: string[];
+  tagsAny: string[];
+  tagsNone: string[];
+  genres: string[];
+  regions: string[];
+  languages: string[];
+  addressStatuses: string[];
+  submissionPreferences: string[];
+  outreachAuthorizations: string[];
+  contactIds: string[];
+  suppressed: boolean | null;
+}
+export interface SavedFilter extends Entity, ContactFilterCriteria {
+  name: string;
+}
+export interface CampaignFolder extends Entity {
+  name: string;
+  parentId?: string | null;
+}
+export interface CampaignStatus {
+  id: string;
+  name: string;
+  state: string;
+  recipients: number;
+  drafts: Record<string, number>;
+  inboundReplies: number;
+  deliveries: Delivery[];
+  contactIds: string[];
+  members: {
+    contactId: string;
+    name: string;
+    email: string;
+    draftIds: string[];
+    blockers: string[];
+    nextSteps: string[];
+    warnings?: string[];
+  }[];
+  blockers: { code: string; count: number; message: string }[];
+  transport?: { mode: string; sender: string; liveSendingEnabled: boolean };
+  nextSteps: string[];
+  canEditMembership: boolean;
 }
 export interface ContactGroup extends Entity {
   name: string;
@@ -28,6 +101,8 @@ export interface Campaign extends Entity {
   name: string;
   instructions: string;
   groupId: string;
+  contactIds: string[];
+  folderId?: string | null;
   subjectTemplate: string;
   bodyTemplate: string;
   audience: string[];
@@ -105,6 +180,10 @@ export interface Workspace {
   revision: number;
   contacts: Contact[];
   groups: ContactGroup[];
+  contactReviewProposals: ContactReviewProposal[];
+  savedFilters: SavedFilter[];
+  folders: CampaignFolder[];
+  migrationNotices: string[];
   campaigns: Campaign[];
   threads: Conversation[];
   messages: Letter[];
@@ -162,11 +241,24 @@ export type Page =
 export type DialogState =
   | { kind: "contact"; contact?: Contact }
   | { kind: "group"; group?: ContactGroup }
-  | { kind: "campaign" }
+  | { kind: "campaign"; contactIds?: string[]; draftIds?: string[] }
+  | { kind: "reviewContacts"; contactIds: string[] }
+  | {
+      kind: "addToCampaign";
+      contactIds: string[];
+      draftIds?: string[];
+      campaignId?: string;
+    }
+  | {
+      kind: "saveFilter";
+      filter?: SavedFilter;
+      criteria?: ContactFilterCriteria;
+    }
   | {
       kind: "draft";
       draft?: Draft;
       contactId?: string;
+      campaignId?: string;
       thread?: Conversation;
       branch?: boolean;
     }
@@ -178,7 +270,82 @@ export type OpenDialog = (dialog: DialogState) => void;
 
 export const eligible = (c: Contact) =>
   !c.suppressed &&
-  ["Invited", "OptedIn", "ExistingRelationship"].includes(c.contactBasis);
+  c.addressStatus !== "Invalid" &&
+  c.outreachAuthorization === "Approved" &&
+  c.submissionPreference !== "NoPitches" &&
+  (c.submissionPreference !== "OptInOnly" || c.contactBasis === "OptedIn");
+export const contactReviewLabel = (c: Contact) =>
+  c.suppressed
+    ? "Suppressed"
+    : c.addressStatus === "Invalid"
+      ? "Invalid address"
+      : c.submissionPreference === "NoPitches"
+        ? "No pitches"
+        : c.outreachAuthorization === "Declined"
+          ? "Not authorized"
+          : eligible(c)
+            ? "Authorized"
+            : "Needs review";
+export const emptyFilter = (): ContactFilterCriteria => ({
+  query: "",
+  tagsAll: [],
+  tagsAny: [],
+  tagsNone: [],
+  genres: [],
+  regions: [],
+  languages: [],
+  addressStatuses: [],
+  submissionPreferences: [],
+  outreachAuthorizations: [],
+  contactIds: [],
+  suppressed: null,
+});
+export function contactFilterCriteria(
+  input?: Partial<ContactFilterCriteria>,
+): ContactFilterCriteria {
+  const defaults = emptyFilter();
+  return Object.fromEntries(
+    Object.entries(defaults).map(([key, value]) => [
+      key,
+      input?.[key as keyof ContactFilterCriteria] ?? value,
+    ]),
+  ) as unknown as ContactFilterCriteria;
+}
+export const filterMatches = (c: Contact, f: ContactFilterCriteria) => {
+  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+  const has = (items: string[], value: string) =>
+    items.some((item) => same(item, value));
+  return (
+    (!f.query ||
+      [
+        c.name,
+        c.email,
+        c.region,
+        c.language,
+        c.summary,
+        c.relationshipNotes,
+        ...c.tags,
+        ...c.genres,
+      ]
+        .join(" ")
+        .toLowerCase()
+        .includes(f.query.toLowerCase())) &&
+    f.tagsAll.every((t) => has(c.tags, t)) &&
+    (!f.tagsAny.length || f.tagsAny.some((t) => has(c.tags, t))) &&
+    !f.tagsNone.some((t) => has(c.tags, t)) &&
+    f.genres.every((t) => has(c.genres, t)) &&
+    (!f.regions.length || has(f.regions, c.region)) &&
+    (!f.languages.length || has(f.languages, c.language)) &&
+    (!f.addressStatuses.length ||
+      f.addressStatuses.includes(c.addressStatus)) &&
+    (!f.submissionPreferences.length ||
+      f.submissionPreferences.includes(c.submissionPreference)) &&
+    (!f.outreachAuthorizations.length ||
+      f.outreachAuthorizations.includes(c.outreachAuthorization)) &&
+    (f.suppressed === null || f.suppressed === c.suppressed) &&
+    (!f.contactIds?.length || f.contactIds.includes(c.id))
+  );
+};
 export const matches = (c: Contact, g: ContactGroup) =>
   (!g.contactIds.length || g.contactIds.includes(c.id)) &&
   (!g.region || g.region.toLowerCase() === c.region.toLowerCase()) &&

@@ -5,6 +5,8 @@ using Dispatch.Persistence;
 
 namespace Dispatch.Security;
 
+public sealed record ConnectionGrant(string Id, string Name, string WorkspaceId, bool CanWrite, string Token, string Warning);
+
 public sealed class LocalAccess(DispatchStore store)
 {
     private readonly object _gate = new();
@@ -36,14 +38,14 @@ public sealed class LocalAccess(DispatchStore store)
         return grant is null ? throw new DomainError("Agent connection is invalid or revoked.", 401) : new("agent:" + grant.Name, grant.WorkspaceId, false, grant.CanWrite);
     }
     public object ListGrants() => store.Get<List<Grant>>("grants", []).Select(g => new { g.Id, g.Name, g.WorkspaceId, g.CanWrite, g.Revoked }).ToArray();
-    public object CreateGrant(string workspace, string name, bool canWrite)
+    public ConnectionGrant CreateGrant(string workspace, string name, bool canWrite)
     {
         store.Read(workspace); if (string.IsNullOrWhiteSpace(name) || name.Length > 120) throw new DomainError("A connection name is required.");
         lock (_gate)
         {
             var token = Token(); var g = new Grant(Guid.NewGuid().ToString("N"), name.Trim(), workspace, Rules.Hash(token), canWrite, false);
             var grants = store.Get<List<Grant>>("grants", []); grants.Add(g); store.Set("grants", grants);
-            return new { g.Id, g.Name, g.WorkspaceId, g.CanWrite, token, warning = "Shown once. Keep this token in the MCP client's secret environment, not in a repository." };
+            return new(g.Id, g.Name, g.WorkspaceId, g.CanWrite, token, "Shown once. Keep this token in the MCP client's secret environment, not in a repository.");
         }
     }
     public void Revoke(string id)

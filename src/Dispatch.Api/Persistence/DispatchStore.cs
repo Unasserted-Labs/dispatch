@@ -27,7 +27,7 @@ public sealed class DispatchStore : IDisposable
         _connection = new SqliteConnectionStringBuilder { DataSource = Path.Combine(DataDirectory, "dispatch.db"), ForeignKeys = true }.ToString();
         using var db = Open();
         using var cmd = db.CreateCommand();
-        cmd.CommandText = "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS workspaces(id TEXT PRIMARY KEY, name TEXT NOT NULL, revision INTEGER NOT NULL, document TEXT NOT NULL); CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);";
+        cmd.CommandText = "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS workspaces(id TEXT PRIMARY KEY, name TEXT NOT NULL, revision INTEGER NOT NULL, document TEXT NOT NULL); CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS workspace_migrations(workspace_id TEXT NOT NULL, from_schema INTEGER NOT NULL, migrated_at TEXT NOT NULL, original_document TEXT NOT NULL, PRIMARY KEY(workspace_id,from_schema));";
         cmd.ExecuteNonQuery();
     }
     private SqliteConnection Open() { var db = new SqliteConnection(_connection); db.Open(); return db; }
@@ -53,14 +53,24 @@ public sealed class DispatchStore : IDisposable
     }
     public Workspace Read(string id)
     {
-        lock (_gate) { using var db = Open(); return Read(db, id); }
+        lock (_gate) { using var db = Open(); using var tx = db.BeginTransaction(); var workspace = Read(db, id, tx); tx.Commit(); return workspace; }
     }
     private static Workspace Read(SqliteConnection db, string id, SqliteTransaction? transaction = null)
     {
         using var cmd = db.CreateCommand(); cmd.Transaction = transaction; cmd.CommandText = "SELECT document FROM workspaces WHERE id=$id"; cmd.Parameters.AddWithValue("$id", id);
         var raw = cmd.ExecuteScalar() as string ?? throw new DomainError("Workspace not found.", 404);
+        using var document = JsonDocument.Parse(raw);
+        var version = document.RootElement.TryGetProperty("schemaVersion", out var schema) ? schema.GetInt32() : 1;
+        if (version is < 1 or > WorkspaceMigrations.CurrentVersion) throw new InvalidDataException("This workspace needs a newer DISPATCH version. Its data was not changed.");
         var state = JsonSerializer.Deserialize<Workspace>(raw, Json) ?? throw new InvalidDataException("Invalid workspace data.");
-        if (state.SchemaVersion != 1) throw new InvalidDataException("This workspace needs a newer DISPATCH version.");
+        if (version < WorkspaceMigrations.CurrentVersion)
+        {
+            using var backup = db.CreateCommand(); backup.Transaction = transaction;
+            backup.CommandText = "INSERT OR IGNORE INTO workspace_migrations(workspace_id,from_schema,migrated_at,original_document) VALUES($id,$version,$at,$raw)";
+            backup.Parameters.AddWithValue("$id", id); backup.Parameters.AddWithValue("$version", version);
+            backup.Parameters.AddWithValue("$at", DateTimeOffset.UtcNow.ToString("O")); backup.Parameters.AddWithValue("$raw", raw); backup.ExecuteNonQuery();
+            WorkspaceMigrations.Upgrade(state, version); state.Revision++; Write(db, state, transaction);
+        }
         return state;
     }
     public T Update<T>(string id, Func<Workspace,T> change)

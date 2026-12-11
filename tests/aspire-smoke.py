@@ -4,6 +4,7 @@ import http.cookiejar
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import socket
 import subprocess
@@ -17,6 +18,48 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[1]
 API = "http://127.0.0.1:5288"
 WEB = "http://127.0.0.1:5174"
+
+
+def redact_launch_tokens(text):
+    """Development dashboards can put a temporary access token in their URL."""
+    return re.sub(r"([?&#](?:t|token|access_token|pair)=)[^\s&\"<>]+", r"\1[redacted]", text, flags=re.IGNORECASE)
+
+
+def apphost_failure_context(started_at):
+    """The CLI can return zero while its AppHost stops before opening the backchannel.
+
+    Inspect only recent logs that identify this checkout, and emit exception
+    types/known socket errors, never environment values or persisted log text.
+    """
+    directory = Path.home() / ".aspire" / "logs"
+    project = str(ROOT / "src/Dispatch.AppHost/Dispatch.AppHost.csproj").replace("\\", "/").casefold()
+    details = []
+    try:
+        candidates = sorted(directory.glob("cli_*.log"), key=lambda p: p.stat().st_mtime, reverse=True)[:5]
+        for path in candidates:
+            if path.stat().st_mtime < started_at - 2:
+                continue
+            with path.open("rb") as file:
+                file.seek(max(0, path.stat().st_size - 131072))
+                text = file.read().decode("utf-8", errors="replace")
+            if project not in text.replace("\\", "/").casefold():
+                continue
+            for line in text.splitlines():
+                if "[AppHost]" not in line:
+                    continue
+                exception = re.search(r"\b(System\.[\w.]+Exception)(?: \((\d+)\))?", line)
+                if exception:
+                    detail = exception.group(1) + (f" ({exception.group(2)})" if exception.group(2) else "")
+                    for reason in ("Permission denied", "Operation not permitted", "Address already in use"):
+                        if reason in line:
+                            detail += ": " + reason
+                    details.append(detail)
+                for service in ("Aspire.Hosting.Cli.BackchannelService", "Aspire.Hosting.Backchannel.AuxiliaryBackchannelService"):
+                    if service in line:
+                        details.append("Startup service: " + service)
+    except OSError:
+        return []
+    return list(dict.fromkeys(details))[:12]
 
 
 def main():
@@ -55,8 +98,22 @@ def main():
         def health(url):
             return json.loads(get(url + "/health")).get("status") == "ok"
 
+        # Keep ATLAS's default endpoints occupied while DISPATCH starts. This
+        # catches accidental reuse without launching a second repository or DB.
+        atlas_sentinels = []
+        for port in (5173, 5188, 15888, 18889, 18890):
+            sentinel = socket.socket()
+            try:
+                sentinel.bind(("127.0.0.1", port))
+                sentinel.listen()
+                atlas_sentinels.append(sentinel)
+            except OSError:
+                # An actual local ATLAS instance may already own this port.
+                sentinel.close()
+
         with log_path.open("w", encoding="utf-8") as log:
             kwargs = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
+            started_at = time.time()
             process = subprocess.Popen(
                 # Aspire 17 redirects dotnet run through its CLI, which runs the
                 # development (Debug) AppHost. Do not pass a Release/no-build
@@ -80,12 +137,16 @@ def main():
                 with client.open(request, timeout=5) as response:
                     assert json.load(response)["paired"]
                 assert json.loads(get(WEB + "/api/workspaces")), "No paired workspace through Vite"
-                print("PASS: Aspire dashboard, API, Vite proxy and owner pairing using the DISPATCH launch profile")
+                print("PASS: Aspire dashboard, API, Vite proxy and owner pairing while ATLAS ports are occupied")
             except Exception:
                 log.flush()
-                print(log_path.read_text(encoding="utf-8", errors="replace")[-24000:])
+                print(redact_launch_tokens(log_path.read_text(encoding="utf-8", errors="replace")[-24000:]))
+                for detail in apphost_failure_context(started_at):
+                    print("AppHost diagnostic: " + detail)
                 raise
             finally:
+                for sentinel in atlas_sentinels:
+                    sentinel.close()
                 if os.name == "nt":
                     subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"],
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)

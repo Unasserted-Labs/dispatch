@@ -6,16 +6,16 @@ It runs independently of Research Atlas. An agent such as Codex can use ATLAS fo
 
 **The default delivery mode saves `.eml` files locally. It sends no external email.** Real SMTP delivery and IMAP monitoring require explicit configuration. The default AI provider is also a local demonstration template, with no model calls.
 
-## What v0 includes
+## What DISPATCH includes
 
 - Persistent workspaces, contacts, research summaries, relationship notes, tags, languages, regions, and genres.
-- Manual and filtered groups; campaigns snapshot an eligible group audience when prepared.
-- Campaign templates, individual drafts, an approval queue, scheduled eligibility, and explicit campaign release.
+- Reusable tags, combined contact filters, optional saved filters, and explicit campaign membership.
+- Campaign preparation before contact review, existing-draft attachment, an evidence-and-message review queue, and explicit release.
 - Contact-rooted threads, conversation branches, original message history, and bounded agent context.
 - Local mail capture, optional SMTP sending, and optional IMAP monitoring for new messages.
 - Automatic reply preparation with Microsoft Agent Framework, using an explicitly selected ChatGPT connection or OpenAI API key.
 - Workspace-scoped MCP connections with read-only or preparation access.
-- A React interface and reusable UI primitives in `packages/ui`, with a compiled local executable option.
+- The ATLAS app shell, resizable/collapsible sidebar, campaign folders, theme controls, settings layout, and local reusable components; a compiled local executable option.
 
 ## Run locally
 
@@ -42,13 +42,18 @@ The scripts default `ASPNETCORE_ENVIRONMENT` to `Development` unless it is alrea
 ### First walkthrough
 
 1. Keep the default **Capture** delivery mode and **Demo** AI provider.
-2. Add a contact with an example address, such as `creator@example.invalid`. Review its contact basis and record a short explanation in the owner UI.
-3. Create a group, then create a campaign using that group and a template such as `Hi {{name}},`.
-4. Preview the audience and prepare the campaign. Preparation creates unapproved drafts and freezes that campaign's recipient list.
-5. Review the messages, approve them, and release the selected approved drafts. Outbox entries become **Captured**, and `.eml` files appear in `captured-mail` under the data directory.
-6. Use the inbound simulation controls to add an example response. A proposed reply appears for review; Demo replies are clearly marked placeholders.
+2. Add a contact with an example address, such as `creator@example.invalid`, research notes, source links, and reusable tags.
+3. Filter and select contacts, then choose **Add to campaign**. Create a campaign directly; a permanent group is unnecessary.
+4. Prepare personalized drafts immediately, or attach existing drafts. Contact review and a sending provider are not prerequisites for organizing or writing.
+5. Open the campaign's **Review** tab. Review the contact evidence and the message together. Record your outreach decision, then approve the message separately.
+6. Explicitly release selected approved messages. In Capture mode, Delivery entries become **Captured locally**, and `.eml` files appear in `captured-mail` under the data directory.
+7. Use the inbound simulation controls to add an example response. A proposed reply appears inside its conversation for review; Demo replies are clearly marked placeholders.
 
-Adding a contact to a group after preparation does not add it to an already prepared campaign. Create a new campaign for a different audience. Template variables are `{{name}}`, `{{language}}`, and `{{region}}`; external agents can write richer personalized or translated drafts.
+Campaign membership is explicit and can be edited before release. Changing tags or saved filters never silently expands a campaign. Existing personalized drafts can be attached without generating replacements. Template variables are `{{name}}`, `{{language}}`, and `{{region}}`.
+
+A public professional address, an invitation to submit games, and your decision to contact someone are recorded separately. **Review contact** shows the evidence beside those decisions; a published address does not need to be mislabeled as an opt-in. Research agents can propose classifications but cannot authorize outreach, approve messages, or release them.
+
+Routine tag and research-note edits preserve message approval. Changing recipient identity, message content, material contact restrictions/evidence, or sending identity requires a new review. The delivery worker rechecks the approved communication immediately before submission.
 
 ### Develop with Aspire
 
@@ -72,6 +77,8 @@ DISPATCH reserves its own development ports so it can run alongside ATLAS:
 | Vite | 5174 | 5173 |
 
 Open the dashboard at `http://localhost:15889`. Wait for the API and Vite resources to start, then use the private owner launch link (if the browser opened before Vite was ready, refresh it). The API and browser use `127.0.0.1`. The regular local-run scripts do not require Aspire.
+
+The API uses the same Aspire service-default conventions as ATLAS for service discovery, health checks, metrics, traces, and logs. It exports telemetry only when an OTLP endpoint is configured. Databases, application state, and ports remain independent.
 
 CI also launches the real AppHost and checks the dashboard, API, Vite proxy and local browser pairing, with isolated data and external mail disabled.
 
@@ -125,6 +132,8 @@ The built-in AI worker prepares replies to incoming messages. It does not resear
 
 ## Configure email
 
+Importing contacts, creating campaigns, writing drafts, reviewing evidence, and approving content work immediately without an email provider. Configure sending when you are ready for delivery, and receiving when you want inbox monitoring.
+
 SMTP and IMAP configuration is read at application startup. Settings shows the active mode and status; it does not collect or return mailbox passwords.
 
 | Environment variable | Default | Purpose |
@@ -151,7 +160,7 @@ If submission is interrupted, delivery can become **Unknown**. Check the origina
 
 ## Connect an external agent
 
-Create a named connection in Settings for the chosen workspace. Select read-only or preparation access and keep the token shown at creation in the agent client's secret configuration.
+Create a named connection in Settings for the chosen workspace. Select read-only or preparation access and copy the generated client configuration. It includes the actual executable/DLL path and current API port. Keep it private: it contains the token shown only at creation.
 
 The MCP process is a small stdio bridge to the running application. For a standalone installation, configure your client to launch `Dispatch --mcp` (or `Dispatch.exe --mcp`) with:
 
@@ -196,6 +205,7 @@ dotnet build src/Dispatch.Api/Dispatch.Api.csproj -c Release
 npm --prefix src/Dispatch.Web ci --no-audit --no-fund
 npm --prefix src/Dispatch.Web run build
 python3 tests/smoke.py
+python3 tests/campaign-review-smoke.py
 ```
 
 To build the whole solution, install `@microsoft/aspire-cli@17.0.1` as shown above, then run `dotnet build Dispatch.slnx -c Release`. On Windows, `python tests/smoke.py` is equivalent when Python is on PATH. Integration checks use isolated temporary data and local capture; no real mailbox or model account is required. Live SMTP/IMAP and ChatGPT authentication require separate testing with a configured account.
@@ -213,8 +223,8 @@ Build the frontend first using the earlier commands. Linux environments may need
 
 ## Current boundaries
 
-V0 is a single-user local application, with one configured mailbox, one saved ChatGPT connection, and up to 200 recipients per campaign. A campaign targets one saved group. Groups can combine filters and explicit contacts; campaigns do not implement multi-stage marketing sequences or a visual workflow builder.
+DISPATCH is a single-user local application, with one configured mailbox, one saved ChatGPT connection, and up to 200 explicit recipients per campaign. Saved filters are optional. Legacy group operations remain available to older clients; campaigns do not implement multi-stage sequences or a visual workflow builder.
 
 The application sends plain-text mail. Provider-specific OAuth, Gmail/Graph/Resend adapters, historical inbox import, attachment handling, full delivery/bounce tracking, automatic relationship summaries, translation review, Steam-key inventory, native desktop windows, hosted billing, and automatic message approval are not implemented.
 
-Read [the architecture notes](docs/architecture.md) for module ownership, persistence, delivery states, and context boundaries.
+Read [the architecture notes](docs/architecture.md) for module ownership, persistence, delivery states, and context boundaries, [the migration notes](docs/migration-and-campaign-repair.md) for existing workspaces and detached drafts, and [the UI source map](docs/atlas-ui-parity.md) for ATLAS parity.

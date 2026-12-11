@@ -25,7 +25,7 @@ public static class InboxRouting
         foreach (var job in w.ReplyJobs.Where(j => j.ThreadId == thread.Id && j.State == "Pending")) job.State = "Superseded";
         var firstLine = item.Body.Split('\n')[0].Trim().TrimEnd('.', '!').ToLowerInvariant();
         var optOut = firstLine is "unsubscribe" or "unsubscribe me" or "please unsubscribe me" or "remove me" or "please remove me" or "remove me from your list" or "please remove me from your list" or "stop emailing me" or "please stop emailing me" or "do not contact me" or "please do not contact me";
-        if (optOut) { contact.Suppressed = true; contact.Version++; }
+        if (optOut) { contact.Suppressed = true; contact.SuppressionReason = "Recipient requested no further contact."; contact.Version++; contact.PolicyVersion++; }
         if (!item.Automatic && !contact.Suppressed)
             w.ReplyJobs.Add(new() { ThreadId = thread.Id, ContextVersion = thread.Version });
         Rules.Audit(w, "inbox", optOut ? "recipient_suppressed" : "message_received", thread.Id);
