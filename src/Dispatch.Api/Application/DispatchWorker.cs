@@ -17,6 +17,8 @@ public sealed class DispatchWorker(DispatchStore store, MailSettings mail, MailT
         foreach (var header in store.List())
         {
             var snapshot = store.Read(header.Id);
+            if (WorkspaceMigrations.NeedsApprovalUpgrade(snapshot))
+                snapshot = store.Update(header.Id, w => { WorkspaceMigrations.UpgradeApprovals(w, mail.Identity); return w; });
             if (!snapshot.Deliveries.Any(d => d.State == "Sending") && !snapshot.ReplyJobs.Any(j => j.State == "Running")) continue;
             store.Update(header.Id, w => {
                 foreach (var delivery in w.Deliveries.Where(d => d.State == "Sending"))
@@ -141,6 +143,9 @@ public sealed class DispatchWorker(DispatchStore store, MailSettings mail, MailT
         var thread = Rules.Find(workspace.Threads, threadId);
         var contact = Rules.Find(workspace.Contacts, thread.ContactId);
         var campaign = thread.CampaignId is null ? null : Rules.Find(workspace.Campaigns, thread.CampaignId);
-        return Rules.Hash(System.Text.Json.JsonSerializer.Serialize(new { workspace.Instructions, contact.Version, threadVersion = thread.Version, campaign }));
+        return Rules.Hash(System.Text.Json.JsonSerializer.Serialize(new { workspace.Instructions,
+            contact = new { contact.Id, contact.Name, contact.Email, contact.Language, contact.Region, contact.Tags, contact.Genres,
+                contact.Summary, contact.RelationshipNotes, contact.Sources, contact.PolicyVersion },
+            threadVersion = thread.Version, campaignInstructions = campaign?.Instructions }));
     }
 }

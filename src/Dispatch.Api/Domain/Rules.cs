@@ -54,7 +54,9 @@ public static class Rules
         if (!input.TryGetProperty("version", out var v) || v.ValueKind != JsonValueKind.Number || !v.TryGetInt32(out var expected) || expected != value.Version) throw new DomainError("This item changed. Refresh and review its latest version.", 409);
     }
     public static T Find<T>(IEnumerable<T> values, string id) where T : Record => values.SingleOrDefault(x => x.Id == id) ?? throw new DomainError("Item not found in this workspace.", 404);
-    public static bool Eligible(Contact c) => !c.Suppressed && c.ContactBasis is "Invited" or "OptedIn" or "ExistingRelationship";
+    public static bool Eligible(Contact c) => !c.Suppressed && c.OutreachAuthorization == "Approved" && c.AddressStatus != "Invalid" &&
+        c.SubmissionPreference != "NoPitches" && (c.SubmissionPreference != "OptInOnly" || c.ContactBasis == "OptedIn");
+    public static bool LegacyEligible(Contact c) => !c.Suppressed && c.ContactBasis is "Invited" or "OptedIn" or "ExistingRelationship";
     public static bool Matches(Contact c, ContactGroup g) =>
         (g.ContactIds.Length == 0 || g.ContactIds.Contains(c.Id)) &&
         (g.Region.Length == 0 || g.Region.Equals(c.Region, StringComparison.OrdinalIgnoreCase)) &&
@@ -62,7 +64,13 @@ public static class Rules
         g.Tags.All(t => c.Tags.Contains(t, StringComparer.OrdinalIgnoreCase)) &&
         g.Genres.All(t => c.Genres.Contains(t, StringComparer.OrdinalIgnoreCase));
     public static string Hash(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
-    public static string ApprovalHash(Draft d, Contact c, Conversation t, string transportIdentity) => Hash(JsonSerializer.Serialize(new { d.Id, d.Version, d.To, d.Subject, d.Body, d.NotBefore, d.ContextVersion, contactVersion = c.Version, threadVersion = t.Version, transportIdentity }));
+    public static string ApprovalHash(Draft d, Contact c, Conversation t, string transportIdentity) => Hash(JsonSerializer.Serialize(new { hashVersion = 2, d.Id, d.Version, d.To, d.Subject, d.Body, d.NotBefore, d.ContextVersion, recipient = c.Email, policyVersion = c.PolicyVersion, threadVersion = t.Version, transportIdentity }));
+    public static string LegacyApprovalHash(Draft d, Contact c, Conversation t, string transportIdentity) => Hash(JsonSerializer.Serialize(new { d.Id, d.Version, d.To, d.Subject, d.Body, d.NotBefore, d.ContextVersion, contactVersion = c.Version, threadVersion = t.Version, transportIdentity }));
+    public static string PolicyFingerprint(Contact c) => Hash(JsonSerializer.Serialize(new { c.Name, c.Email, c.ContactBasis, c.Suppressed, c.AddressStatus, c.SubmissionPreference, c.SubmissionRestrictions, c.OutreachAuthorization, c.ReviewNote, c.ReviewEvidence }));
+    public static bool Protected(Draft d) => d.State is "Sent" or "Captured" or "Sending" or "Unknown";
+    public static bool MembershipLocked(Workspace w, Campaign campaign) => campaign.ReleasedAt is not null || campaign.State == "Released" ||
+        w.Drafts.Any(d => d.CampaignId == campaign.Id && (d.State == "Queued" || Protected(d))) ||
+        w.Deliveries.Any(delivery => delivery.State is not "Cancelled" && w.Drafts.Any(d => d.Id == delivery.DraftId && d.CampaignId == campaign.Id));
     public static void Invalidate(Workspace w, Draft d)
     {
         foreach (var delivery in w.Deliveries.Where(x => x.DraftId == d.Id && x.State == "Queued")) { delivery.State = "Cancelled"; delivery.Detail = "Approval or context changed."; }

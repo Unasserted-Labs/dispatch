@@ -15,6 +15,7 @@ if (args.Contains("--mcp")) { await DispatchMcp.Run(args); return; }
 var noBrowser = args.Contains("--no-browser");
 var builder = WebApplication.CreateBuilder(args.Where(a => a != "--no-browser").ToArray());
 noBrowser |= builder.Configuration.GetValue<bool>("Dispatch:NoBrowser");
+builder.AddServiceDefaults();
 builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning); // OAuth query strings and message bodies must not enter request logs.
 var port = builder.Configuration.GetValue("Dispatch:Port", 5288);
 if (port is < 1024 or > 65535) throw new InvalidOperationException("Choose a local port between 1024 and 65535.");
@@ -45,7 +46,7 @@ app.Use(async (ctx, next) => {
     {
         // Aspire can probe its generated endpoint using localhost. Only the public health check accepts that host.
         var localHealthProbe = ctx.Request.Host.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
-            && ctx.Request.Path == "/health" && (ctx.Request.Method is "GET" or "HEAD");
+            && (ctx.Request.Path == "/health" || ctx.Request.Path == "/alive") && (ctx.Request.Method is "GET" or "HEAD");
         if (ctx.Request.Host.Host != "127.0.0.1" && !localHealthProbe) { ctx.Response.StatusCode = 400; return; }
         ctx.Response.Headers["X-Content-Type-Options"] = "nosniff";
         ctx.Response.Headers["Referrer-Policy"] = "no-referrer";
@@ -66,7 +67,7 @@ app.Use(async (ctx, next) => {
     }
 });
 app.UseCors();
-app.MapGet("/health", () => Results.Json(new { status = "ok", app = "DISPATCH", version = "0.1.0" }));
+app.MapDefaultEndpoints();
 app.MapPost("/session", (JsonElement body, HttpContext ctx, LocalAccess access) => {
     access.Pair(Rules.Required(body, "token", 256), ctx.Response); File.Delete(launchFile); return Results.Ok(new { paired = true });
 });
@@ -89,7 +90,23 @@ app.MapPut("/api/settings", (JsonElement body, HttpContext ctx, LocalAccess acce
     var settings = new AppSettings(provider, Rules.Text(body, "model", 160), mailbox); store.Set("app", settings); store.Set("ai-paused", ""); return Results.Json(settings, DispatchStore.Json);
 });
 app.MapPost("/api/connections", (JsonElement body, HttpContext ctx, LocalAccess access) => {
-    access.Owner(ctx.Request); return Results.Json(access.CreateGrant(Rules.Required(body, "workspaceId"), Rules.Required(body, "name", 120), Rules.Flag(body, "canWrite")), DispatchStore.Json);
+    access.Owner(ctx.Request);
+    var grant = access.CreateGrant(Rules.Required(body, "workspaceId"), Rules.Required(body, "name", 120), Rules.Flag(body, "canWrite"));
+    var command = Environment.ProcessPath;
+    var usesDotnetHost = string.Equals(Path.GetFileNameWithoutExtension(command), "dotnet", StringComparison.OrdinalIgnoreCase);
+    var entryAssembly = usesDotnetHost ? Path.GetFullPath(Environment.GetCommandLineArgs()[0]) : null;
+    var canLaunch = !string.IsNullOrEmpty(command) && File.Exists(command)
+        && (!usesDotnetHost || !string.IsNullOrEmpty(entryAssembly) && File.Exists(entryAssembly));
+    object? configuration = canLaunch ? new {
+        mcpServers = new {
+            dispatch = new {
+                command,
+                args = usesDotnetHost ? new[] { entryAssembly!, "--mcp" } : new[] { "--mcp" },
+                env = new Dictionary<string, string> { ["DISPATCH_URL"] = address, ["DISPATCH_AGENT_TOKEN"] = grant.Token }
+            }
+        }
+    } : null;
+    return Results.Json(new { grant.Id, grant.Name, grant.WorkspaceId, grant.CanWrite, grant.Token, grant.Warning, configuration }, DispatchStore.Json);
 });
 app.MapDelete("/api/connections/{id}", (string id, HttpContext ctx, LocalAccess access) => { access.Owner(ctx.Request); access.Revoke(id); return Results.NoContent(); });
 app.MapPost("/auth/start", (JsonElement body, HttpContext ctx, LocalAccess access, ChatGptSession session) => {

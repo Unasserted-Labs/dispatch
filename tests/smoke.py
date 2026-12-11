@@ -327,13 +327,13 @@ def run(app):
     app.action(workspace, "cancel_draft", {"id": pending["id"], "version": pending["version"]})
     require(len(list((app.data / "captured-mail").glob("*.eml"))) == 1, "Restart must not duplicate submission")
 
-    # A clock-based schedule must also eventually execute, after fresh review of a changed contact.
+    # Routine contact organization must preserve approval and a clock-based schedule.
     due = dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=4)
     timed = app.action(workspace, "save_draft", {"contactId": late_contact["id"], "subject": "Timed dispatch", "body": "Approved scheduled message", "notBefore": due.isoformat()})
     app.action(workspace, "approve_draft", {"id": timed["id"], "version": timed["version"]})
     app.action(workspace, "upsert_contact", {**late_contact, "relationshipNotes": "Updated before the scheduled dispatch."})
     invalidated = next(d for d in app.snapshot(workspace)["drafts"] if d["id"] == timed["id"])
-    require(invalidated["state"] == "Draft" and invalidated["approvedHash"] is None, "Changing a contact must revoke its unsent approvals")
+    require(invalidated["state"] == "Approved" and invalidated["approvedHash"], "Routine relationship notes must preserve message approval")
     app.action(workspace, "approve_draft", {"id": timed["id"], "version": timed["version"]})
     app.action(workspace, "queue_drafts", {"items": [{"id": timed["id"], "version": timed["version"]}]})
     delivered = eventually(lambda: next((d for d in app.snapshot(workspace)["deliveries"] if d["draftId"] == timed["id"] and d["state"] == "Captured"), None), "Scheduled message was not delivered when due")
