@@ -266,6 +266,16 @@ def exercise(app, folders):
     require(any(d["id"] == deferred and d["state"] == "Cancelled" for d in state()["deliveries"]),
             "Revoked permission must cancel pending retries")
 
+    # A copy from webmail belongs to the external recipient, not the studio sender.
+    recipient = "newcontact@example.invalid"
+    folders["Sent"].append(message(STUDIO, recipient, "Earlier webmail", "previous"))
+    pending = eventually(lambda: next((q for q in state()["quarantine"] if q["to"] == recipient), None),
+                         "Unknown Sent recipient was not held")
+    action("upsert_contact", {"name": "Earlier correspondent", "email": recipient})
+    action("import_quarantined", {"id": pending["id"], "version": pending["version"]})
+    require(any(m["to"] == recipient and m["direction"] == "Outbound" for m in state()["messages"]),
+            "Could not route a webmail message after importing its recipient")
+
     campaign(app, folders, action, state)
 
 

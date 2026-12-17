@@ -233,7 +233,8 @@ public sealed partial class DispatchService(DispatchStore store, MailSettings ma
     private static object ImportQuarantined(Workspace w, JsonElement p, Access a)
     {
         Owner(a); var item = Rules.Find(w.Quarantine, Rules.Required(p, "id")); Rules.Version(item, p);
-        if (!w.Contacts.Any(c => c.Email == item.From)) throw new DomainError("Create or verify a contact with this sender's email address first.");
+        var address = item.Direction == "Outbound" ? item.To : item.From;
+        if (!w.Contacts.Any(c => c.Email == address)) throw new DomainError("Create or verify a contact with the correspondent's address first.");
         w.Quarantine.Remove(item);
         return InboxRouting.Receive(w, item);
     }

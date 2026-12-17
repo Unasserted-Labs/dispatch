@@ -30,6 +30,7 @@ public sealed partial class DispatchService
             c.SubmissionPreference != "OpenToPitches" && c.ContactBasis != "OptedIn" ||
             !c.ReviewEvidence.Any(e => e.Url.Length > 0)) return "Check invitation and address evidence";
         if (ProductStamp(w, d) == "unapproved") return "Product approval required";
+        if (InboxRouting.PendingFor(w, c.Email)) return "Unresolved mailbox activity";
         if (!FirstTouch(w, d) || w.Messages.Any(m => string.Equals(m.To, c.Email, StringComparison.OrdinalIgnoreCase)
             || string.Equals(m.From, c.Email, StringComparison.OrdinalIgnoreCase))) return "Previous correspondence";
         if (w.Drafts.Any(x => x.Id != d.Id && x.To == c.Email && x.State != "Cancelled" &&

@@ -211,10 +211,11 @@ public sealed partial class DispatchService
     {
         var reasons = ContactBlockers(c).ToList();
         if (c.SubmissionRestrictions.Length > 0) reasons.Add("check_restrictions");
+        if (InboxRouting.PendingFor(w, c.Email)) reasons.Add("needs_routing");
         if (w.Drafts.Any(x => x.CampaignId == campaign.Id && x.ContactId == c.Id)) reasons.Add("already_prepared");
-        if (w.Drafts.Any(x => x.To == c.Email && x.CampaignId != campaign.Id && x.State is "Sending" or "Queued" or "Unknown" or "Sent"))
+        if (w.Drafts.Any(x => x.To == c.Email && x.CampaignId != campaign.Id && x.State is "Approved" or "Sending" or "Queued" or "Unknown" or "Sent" or "Captured"))
             reasons.Add("other_campaign_activity");
-        if (w.Messages.Any(x => !x.Simulated && (x.From == c.Email || x.To == c.Email))) reasons.Add("existing_correspondence");
+        if (w.Messages.Any(x => x.From == c.Email || x.To == c.Email)) reasons.Add("existing_correspondence");
         return reasons;
     }
 

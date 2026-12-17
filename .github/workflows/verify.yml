@@ -62,12 +62,14 @@ jobs:
         env:
           DISPATCH_EXPECT_UI: '1'
         run: python tests/smoke.py
-      - name: Exercise campaign review, creator research, key inventory and batch release
-        run: |
-          python tests/campaign-review-smoke.py
-          python tests/outreach-smoke.py
-          python tests/inventory-smoke.py
-          python tests/degenerate-wizard.py
+      - name: Exercise campaign review
+        run: python tests/campaign-review-smoke.py
+      - name: Exercise creator research and performance
+        run: python tests/outreach-smoke.py
+      - name: Exercise inventory protection and reservations
+        run: python tests/inventory-smoke.py
+      - name: Rehearse Degenerate Wizard batch release
+        run: python tests/degenerate-wizard.py
       - name: Exercise local SMTP and IMAP over TLS
         if: runner.os == 'Linux'
         run: python tests/mail-loopback.py

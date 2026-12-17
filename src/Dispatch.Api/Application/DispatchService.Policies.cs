@@ -43,6 +43,8 @@ public sealed partial class DispatchService
             rule.DailyLimit = count;
         }
         rule.Footer = Rules.Text(p, "footer", 1500, rule.Footer);
+        if (rule.Footer.Contains(InventoryGuard.Marker) || InventoryGuard.Redact(rule.Footer) != rule.Footer)
+            throw new DomainError("A campaign footer cannot include a game key.");
         rule.ReplyMode = Rules.Text(p, "replyMode", 20, rule.ReplyMode);
         if (rule.ReplyMode is not ("Disabled" or "Draft" or "Exact"))
             throw new DomainError("Choose Disabled, Draft or Exact.");
@@ -52,7 +54,8 @@ public sealed partial class DispatchService
             Rules.Find(w.Campaigns, rule.CampaignId);
             rule.ExactQuestion = Rules.Required(p, "exactQuestion", 300);
             rule.ExactAnswer = Rules.Required(p, "exactAnswer", 3000);
-            if (rule.ExactAnswer.Contains("{{") || rule.ExactAnswer.Contains("[reserved Steam key]"))
+            if (rule.ExactAnswer.Contains("{{") || rule.ExactAnswer.Contains(InventoryGuard.Marker) ||
+                InventoryGuard.Redact(rule.ExactAnswer) != rule.ExactAnswer || rule.ExactAnswer.Contains("[DEMO DRAFT"))
                 throw new DomainError("Automatic answers must be final, plain text.");
             rule.Transport = mail.Identity;
             rule.ProductDigest = ProductStamp(w, new Draft { CampaignId = rule.CampaignId });
@@ -86,7 +89,7 @@ public sealed partial class DispatchService
             !w.Messages.Any(m=>m.ThreadId==thread.Id && m.Direction=="Outbound" && m.MessageId==last.InReplyTo))
             return false;
         var c = Rules.Find(w.Contacts, thread.ContactId);
-        if (c.Email != last.From || !Rules.Eligible(c) || c.AddressStatus != "Verified" ||
+        if (c.Email != last.From || InboxRouting.PendingFor(w, c.Email) || !Rules.Eligible(c) || c.AddressStatus != "Verified" ||
             c.SubmissionRestrictions.Length > 0 || last.Subject.Length > 295) return false;
         var draft = new Draft { ContactId = c.Id, ThreadId = thread.Id, CampaignId = thread.CampaignId,
             Subject = "Re: " + last.Subject, To = c.Email, Body = rule.ExactAnswer, Origin = "Owner FAQ",

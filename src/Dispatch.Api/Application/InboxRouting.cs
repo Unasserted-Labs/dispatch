@@ -6,6 +6,14 @@ public static class InboxRouting
 {
     private const string Unknown = "Unknown sender. Add or verify a contact before importing this message into a relationship.";
 
+    internal static bool PendingFor(Workspace w, string address) => w.Quarantine.Any(item =>
+        (item.Direction == "Outbound" ? item.To : item.From) == address);
+
+    // A contact can be created after an opt-out arrived. Preserve that hold even
+    // when an agent imports the address before its original message is routed.
+    internal static bool PendingOptOut(Workspace w, string address) => w.Quarantine.Any(item =>
+        item.Direction == "Inbound" && item.From == address && Classify(item) is "OptOut" or "PossibleOptOut");
+
     public static object Receive(Workspace w, InboxItem item)
     {
         item.Body = InventoryGuard.Redact(item.Body);

@@ -187,6 +187,7 @@ export interface Delivery extends Entity {
   detail: string;
 }
 export interface InboxItem extends Entity {
+  direction: "Inbound" | "Outbound";
   externalId: string;
   messageId: string;
   from: string;

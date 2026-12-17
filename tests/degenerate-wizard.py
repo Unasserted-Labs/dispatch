@@ -56,6 +56,7 @@ def rehearse(app):
     require(wave == op("prepare_campaign", {**scope, "version": wave["version"]}, agent=True),
             "Preparation must be repeatable")
     footer = "HotBoxed Studios · Reply STOP to opt out."
+    op("save_mail_policy", {"version": 0, "footer": "AAA11-BBB22-CCC33"}, 400)
     rule = op("save_mail_policy", {"version": 0, "paused": True, "dailyLimit": 25, "footer": footer})
 
     def preview():
@@ -122,6 +123,12 @@ def rehearse(app):
     op("resolve_decision", ref(item), 403, agent=True)
     op("resolve_decision", ref(item))
     require(len(op("review_inbox", {"decisionsOnly": True}, agent=True)["items"]) == 3, "Resolution failed")
+    # An unsubscribed identity stays suppressed even if it was unknown when mail arrived.
+    unknown = "unlisted@example.invalid"
+    op("simulate_inbound", {"from": unknown, "subject": "Stop", "body": "수신 거부"})
+    imported = op("upsert_contact", {"email": unknown, "name": "Late import"}, agent=True)
+    require(imported["suppressed"], "Late contact import lost a pending opt-out")
+    op("upsert_contact", {**ref(imported), "email": "move@example.invalid"}, 409)
     require(not app.snapshot(other)["messages"], "Workspace contamination")
     app.stop()
     app.start()

@@ -417,7 +417,7 @@ export function InboxView({
               <article className="draft-card" key={item.id}>
                 <header>
                   <div>
-                    <strong>{item.from}</strong>
+                    <strong>{item.direction === "Outbound" ? "To " + item.to : item.from}</strong>
                     <small className="block">{formatDate(item.at)}</small>
                   </div>
                   <Badge tone="warning">Needs routing</Badge>

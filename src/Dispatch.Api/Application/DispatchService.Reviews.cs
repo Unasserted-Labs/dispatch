@@ -30,12 +30,21 @@ public sealed partial class DispatchService
         var oldBasis = c.ContactBasis; var oldBasisNote = c.BasisNote;
         if (!created && c.Email != email)
         {
+            if (c.Suppressed) throw new DomainError("Keep the suppressed address on this contact. Add a separate contact for the new address.", 409);
             if (!a.Owner && (c.OutreachAuthorization != "Unreviewed" || c.ReviewedAt is not null || c.ReviewEvidence.Count > 0))
                 throw new DomainError("An agent cannot replace the address on an owner-reviewed contact. Propose a correction for owner review.", 403);
             c.AddressStatus = "Unverified"; c.OutreachAuthorization = "Unreviewed"; c.ReviewedAt = null; c.ReviewedBy = null;
             c.ContactBasis = "Unknown";
+            c.BasisNote = c.ReviewNote = c.SubmissionRestrictions = "";
+            c.SubmissionPreference = "Unknown";
+            c.ReviewEvidence.Clear();
         }
         if (w.Contacts.Any(x => x.Id != c.Id && x.Email.Equals(email, StringComparison.OrdinalIgnoreCase))) throw new DomainError("That email belongs to another contact.", 409);
+        if ((created || c.Email != email) && InboxRouting.PendingOptOut(w, email))
+        {
+            c.Suppressed = true;
+            c.SuppressionReason = "An earlier message awaiting routing contains a possible opt-out.";
+        }
         c.Email = email; c.Name = Rules.Text(p, "name", 160, c.Name);
         if (c.Name.Length == 0) throw new DomainError("name is required.");
         c.Language = Rules.Text(p, "language", 40, c.Language); c.Region = Rules.Text(p, "region", 80, c.Region);
@@ -46,7 +55,7 @@ public sealed partial class DispatchService
         if (p.TryGetProperty("sources", out _)) c.Sources = Rules.Strings(p, "sources", 20, 2000);
         foreach (var source in c.Sources) ValidateSource(source);
         // Profile imports never overwrite reviewed facts, suppression, restrictions or owner evidence.
-        // The previous owner-only contactBasis API remains compatible, without claiming address verification.
+        // Recording a contact basis does not verify an address.
         if (a.Owner && p.TryGetProperty("contactBasis", out _)) ApplyContactBasis(c, p);
         var basisChanged = a.Owner && (oldBasis != c.ContactBasis || oldBasisNote != c.BasisNote) && p.TryGetProperty("contactBasis", out _);
         if (basisChanged) { c.ReviewedBy = a.Actor; c.ReviewedAt = DateTimeOffset.UtcNow; }
