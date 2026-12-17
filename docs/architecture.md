@@ -41,27 +41,23 @@ Owner mutations require the `X-Dispatch-UI: 1` header. The server validates the 
 
 ## Data model and persistence
 
-Each workspace contains contacts, saved filters, campaign folders, contact review proposals, campaigns with explicit contact membership, threads, messages, drafts, deliveries, quarantined inbox items, reply jobs, and an audit trail. Legacy groups remain for compatibility. Contacts are the durable relationship root. Threads belong to one contact and can optionally point to a parent thread belonging to that same contact. A thread can also belong to a campaign.
+EF Core initializes a new SQLite database named `dispatch-v2.db` in WAL mode. Migrations live in `Persistence/Migrations`. Prototype snapshots and groups have no compatibility layer. The data directory has an exclusive process lock. Back up the entire directory, including local data protection keys, with the process stopped.
 
-SQLite stores each workspace as a versioned JSON aggregate, plus application settings. A mutation loads a fresh aggregate and commits its updated state and queued work together in one transaction. A failed command or invalid batch does not retain partially changed workspace objects. An exclusive process lock prevents a second server from using the same directory.
+Workspace-scoped rows hold contacts, channels, content observations, products and revisions, campaigns, ordered recipients, draft versions, delivery records, conversations, letters, mailbox occurrences, cursors, reply jobs, owner policies, inventory, coverage and attribution. Small value lists are stored as JSON. Worker lookups first check for queued deliveries or pending replies. A workspace command then loads its graph, checks versions, synchronizes membership rows and commits changes together. Network calls happen outside the transaction. The owner UI still loads a workspace snapshot, so a large mailbox can increase memory and query time.
 
-This is a deliberately small local storage model. It is not an indexed relational CRM schema and is not optimized for very large histories or concurrent server instances. Future storage changes should preserve command semantics and the atomic relationship between state and durable jobs.
-
-Workspace schema upgrades preserve original documents in SQLite before changing them. Unknown future schema versions are rejected. See [migration and repair](migration-and-campaign-repair.md) for how existing data and detached drafts are handled.
-
-Entity updates require their current `version`. A stale version produces a conflict rather than overwriting newer work. Workspace revisions identify overall mutations. Audit entries record actors, operation names, and affected identifiers; they are operational history, not a cryptographically tamper-evident ledger.
+Use the current entity version when updating a record. A stale version returns a conflict. For operations that support idempotency, keep the same request ID across retries and use a fresh one for changed selections.
 
 ## Contact organization and review
 
-Tags are reusable contact properties. Combined language, region, tag, genre, and review-status filters select contacts; a saved filter is optional. Campaign membership stores explicit IDs and does not track later filter changes. Legacy group operations remain compatible and migrate to saved filters without deleting the source records.
+Tags are reusable contact properties. Combined language, region, tag, genre, and review-status filters select contacts; a saved filter is optional. Campaign membership stores explicit IDs and does not track later filter changes.
 
 Contact review separates address verification, recipient submission preferences, and the owner's outreach authorization. An agent can propose evidence and classification. Only the owner can accept or correct the proposal, authorize outreach, or clear suppression. A public business address with an unstated submission policy is representable without a false opt-in claim.
 
-Eligibility requires an approved owner decision and no blocking restriction or suppression. An invalid address or explicit no-pitches preference blocks delivery. Address verification remains a distinct fact; migration does not invent verification for old contacts. Individual evidence and exceptions remain intact during bulk review.
+Eligibility requires an approved owner decision and no blocking restriction or suppression. An invalid address or explicit no-pitches preference blocks delivery. Address verification remains a distinct fact. Individual evidence and exceptions remain intact during bulk review.
 
 ## Campaign preparation
 
-A campaign can start with a name, instructions, and explicit contacts. Groups and templates are optional. Contacts awaiting review may be members and receive drafts; eligibility gates delivery readiness rather than organization and writing. Templates expand to one unapproved draft per member, and preparation is repeatable without replacing personalized drafts.
+A campaign can start with a name, instructions, and explicit contacts. A template is optional. Contacts awaiting review may be members and receive drafts; eligibility gates delivery readiness rather than organization and writing. Templates expand to one unapproved draft per member, and preparation is repeatable without replacing personalized drafts.
 
 Existing drafts can be explicitly attached by ID and version after checking their contact/thread relationship. Attachment does not rewrite content or create another message. Membership can change before release; released membership is protected. Folder and saved-filter changes do not alter an approved communication.
 
@@ -69,11 +65,11 @@ The campaign status read combines recipient counts, draft and delivery states, p
 
 ## Approval and delivery
 
-Preparation, approval, and release are separate transitions. Agent grants expose preparation only. The owner can approve reviewed drafts and release the selected versions to the durable queue.
+The external agent can propose decisions, prepare drafts and check status. Owner controls are enforced by the shared command service. `preview_release` returns an expiring digest of current campaign, policy, sender, evidence and rendered messages. `approve_and_queue` rechecks this preview and selected versions in one transaction. A receipt handles identical retries, even after a restart. Held rows cannot enter a batch. Individual approval and queueing remain available for correspondence and separately reviewed inventory.
 
-Approval hashes include the draft identity/version, recipient, subject/body, schedule, material contact policy version, thread version, and transport identity. Tags, saved filters, folders, and unrelated research or relationship notes do not invalidate approval. Recipient identity, restrictions, authorization, or withdrawn evidence do. The delivery worker rechecks eligibility and approval immediately before submission. Switching from local capture to SMTP changes transport identity and requires a new review.
+The first-touch campaign guard checks for verified invitation or opt-in evidence, owner authorization, restrictions, earlier correspondence, duplicates, product approval when linked, incomplete drafts and the live footer. A workspace pause holds queued mail. The rolling live cap defaults to 25. Approval hashes bind the draft, recipient, material policy, schedule, thread, linked product revision, inventory reservation, footer and transport. The worker revalidates before claiming a delivery.
 
-Preparation and content review do not require a sending provider. Capture remains the default local delivery transport. Real SMTP and IMAP are independently configured later.
+An owner imports inventory under a product. A workspace-specific HMAC detects duplicates. ASP.NET Data Protection protects key material and the HMAC secret. The worker substitutes a reserved value just before transport. Captures require synthetic inventory. Live reservations require an incoming message in the recipient's thread. Drafts and history keep an opaque placeholder. Keep raw keys out of ordinary profiles, free text, notes and agent input.
 
 | State | Meaning |
 |---|---|
@@ -84,6 +80,7 @@ Preparation and content review do not require a sending provider. Capture remain
 | Captured | Saved locally as an `.eml` file; no external email. |
 | Submitted / Sent | SMTP accepted the delivery; the corresponding draft is marked Sent. |
 | Cancelled | A pending draft/delivery was canceled or its approval became invalid. |
+| Rejected | SMTP refused the message. Review and approve a new version before resubmitting. |
 | Unknown | Submission may have occurred, but success could not be confirmed. |
 
 `notBefore` is a UTC scheduling constraint after explicit approval and release. It does not grant permission by itself. Sending is paced by the worker rather than firing every queued message in one network burst.
@@ -92,29 +89,23 @@ SMTP submission cannot be guaranteed exactly once. A crash or connection failure
 
 ## Inbound mail and reply preparation
 
-The IMAP adapter opens the inbox read-only. The first successful connection establishes a cursor at the existing inbox boundary; historical messages are not automatically imported. Credentials identify one mailbox, which the owner assigns to a workspace.
+The [mail adapter](mail.md) monitors Inbox and Sent with independent cursors and a bounded optional history import. Transport requires both folders to be healthy before live submission. Temporary refusals can retry twice with a delay. Ambiguous acknowledgements are never automatically replayed. The owner can test authentication and folder access with `POST /api/mail/test` without sending mail.
 
-Routing uses the sender plus `In-Reply-To`/`References`. Cross-contact or ambiguous references are quarantined. Unknown senders are also held for owner review. Matching subjects alone do not merge conversations. Message identifiers prevent ordinary synchronization duplicates.
+Routing uses sender identity and message references. Unknown contacts and conflicting references go to quarantine. HTML becomes text, attachment content stays in webmail, and recognized game keys are masked. A new inbound message or a webmail response supersedes pending work for that recipient. Explicit or possible opt-outs suppress outreach. Interest, key requests, sponsorship, coverage and uncertain opt-outs enter the decision queue.
 
-New correspondence invalidates queued outreach for that contact and supersedes obsolete reply work. A small set of explicit opt-out phrases suppresses the contact. This is intentionally limited phrase matching, not a guarantee that every possible language or phrasing is recognized; manual suppression remains available.
-
-Automated messages, delivery-report MIME, HTML-only mail, and truncated content do not trigger automatic reply drafting. Attachments and remote images are not rendered. Oversized messages are held as notices so the user can inspect the original mailbox.
-
-A durable reply job records the thread context version. The worker rejects stale work before generation and before saving its result. Restarted or failed model work is not silently repeated. The owner can inspect the pause reason and explicitly retry where appropriate.
-
-`ReplyWriter` uses a Microsoft Agent Framework `ChatClientAgent` with no tools. It produces plain-text suggestions or a no-reply suggestion. It cannot deliver mail. Campaign drafts are produced from templates or written by users/external agents; there is no internal campaign-research or strategy agent.
+Ordinary new replies can create a job carrying the thread version. Manual mode disables jobs. The default worker produces a draft with a local demonstration template or an explicitly configured model. A narrowly scoped FAQ rule can queue the owner's exact text once for a matching direct reply. The model has no delivery tools. Stale generated responses are discarded and interrupted jobs require explicit retry.
 
 ## Context boundaries
 
 `get_context` includes the selected contact profile, research summary, relationship notes, source links, workspace instructions, campaign instructions, and the current thread. It returns at most 12 recent messages, with each body excerpt capped at 1,800 characters, and reports omitted history. It also exposes a small list of other thread headers for the same contact.
 
-Original message bodies remain available through the paginated `get_thread_messages` read. Other contacts and the raw research corpus are excluded. Relationship summaries and notes are stored explicitly; v0 does not maintain automatic rolling summaries.
+Original message bodies remain available through the paginated `get_thread_messages` read. Other contacts and the raw research corpus are excluded. Relationship summaries and notes are stored explicitly; the app does not maintain automatic rolling summaries.
 
 ## Authentication and credentials
 
 Owner browser access uses a one-time local launch token followed by an HTTP-only session cookie. Agent credentials are generated per named workspace connection, shown once, stored as hashes, and revocable by the owner.
 
-ChatGPT credentials use ASP.NET Data Protection and local protection keys. The application uses the official dynamic-registration, PKCE, and ID-token validation flow, checks granted plan-usage permission, serializes token refresh, and uses the account's model catalog. V0 retains one saved connection. Do not interpret a Connected indicator as proof that an inference request has succeeded.
+ChatGPT credentials use ASP.NET Data Protection and local protection keys. The application uses the official dynamic-registration, PKCE, and ID-token validation flow, checks granted plan-usage permission, serializes token refresh, and uses the account's model catalog. One saved connection is supported. Do not interpret a Connected indicator as proof that an inference request has succeeded.
 
 Both ChatGPT and API-key inference use a stateless, streamed Responses request. Provider selection is explicit; failure does not switch billing paths. The adapter requires successful stream completion before returning a usable draft. The user can manage ChatGPT usage at `https://chatgpt.com/settings/usage`.
 
@@ -128,6 +119,6 @@ Official integration references:
 - [OpenAI: preview limitations](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)
 - [Aspire development documentation](https://aspire.dev/)
 
-## Deferred work
+## Scope
 
-Remote connectivity, hosted service operation, multiple mailboxes, multi-user access, a native desktop shell, provider-specific OAuth adapters, full mailbox history import, translation review, automated relationship summaries, campaign sequences, key inventory, and automatic approval are outside this version. These can evolve behind the existing module boundaries without coupling DISPATCH to a research application.
+DISPATCH runs locally with one owner and one active mailbox. Larger deployments, mailbox OAuth adapters, automatic Steamworks data ingestion, multi-stage sequences, and hosted service operation remain outside this release.

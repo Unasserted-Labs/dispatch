@@ -12,6 +12,7 @@ import "@unasserted/ui/styles.css";
 import "./dispatch.css";
 import "./shell.css";
 import "./workflow.css";
+import "./outreach.css";
 import { applyTheme, readTheme } from "./theme";
 
 applyTheme(readTheme());

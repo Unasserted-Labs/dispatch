@@ -10,13 +10,12 @@ public sealed partial class DispatchService
     {
         var campaign = new Campaign {
             Name = Rules.Required(p, "name", 160), Instructions = Rules.Text(p, "instructions", 6000),
-            GroupId = Rules.Text(p, "groupId"), SubjectTemplate = Rules.Header(Rules.Text(p, "subjectTemplate", 300)),
+            SubjectTemplate = Rules.Header(Rules.Text(p, "subjectTemplate", 300)),
             BodyTemplate = Rules.Text(p, "bodyTemplate", 20000), FolderId = NullableId(p, "folderId")
         };
         if (campaign.FolderId is not null) Rules.Find(w.Folders, campaign.FolderId);
-        ContactGroup? group = campaign.GroupId.Length == 0 ? null : Rules.Find(w.Groups, campaign.GroupId);
         campaign.ContactIds = p.TryGetProperty("contactIds", out _) ? Rules.Strings(p, "contactIds", 200, 120) :
-            group is null ? [] : w.Contacts.Where(c => Rules.Matches(c, group)).Select(c => c.Id).ToArray();
+            [];
         ValidateMembers(w, campaign.ContactIds); campaign.Audience = [.. campaign.ContactIds];
         w.Campaigns.Add(campaign); return campaign;
     }
@@ -60,7 +59,7 @@ public sealed partial class DispatchService
         foreach (var id in selected) Rules.Find(w.Contacts, id);
         var members = add ? campaign.ContactIds.Concat(selected).Distinct().ToArray() : campaign.ContactIds.Except(selected).ToArray();
         ValidateMembers(w, members);
-        if (campaign.ContactIds.SequenceEqual(members) && !campaign.LegacyGroupSelection) return campaign;
+        if (campaign.ContactIds.SequenceEqual(members)) return campaign;
         if (!add)
         {
             var removed = campaign.ContactIds.Except(members).ToHashSet();
@@ -70,16 +69,12 @@ public sealed partial class DispatchService
             foreach (var draft in w.Drafts.Where(d => d.CampaignId == campaign.Id && removed.Contains(d.ContactId))) draft.CampaignId = null;
             foreach (var thread in w.Threads.Where(t => t.CampaignId == campaign.Id && removed.Contains(t.ContactId))) thread.CampaignId = null;
         }
-        campaign.ContactIds = members; campaign.Audience = [.. members]; campaign.LegacyGroupSelection = false; campaign.Version++; return campaign;
+        campaign.ContactIds = members; campaign.Audience = [.. members]; campaign.Version++; return campaign;
     }
 
     private static object Preview(Workspace w, Campaign campaign)
     {
         var candidates = w.Contacts.Where(c => campaign.ContactIds.Contains(c.Id));
-        if (campaign.LegacyGroupSelection && campaign.State == "Planning" && campaign.ContactIds.Length == 0 && campaign.GroupId.Length > 0)
-        {
-            var group = Rules.Find(w.Groups, campaign.GroupId); candidates = w.Contacts.Where(c => Rules.Matches(c, group));
-        }
         return candidates.Select(c => new { c.Id, c.Name, c.Email, c.Language, eligible = Rules.Eligible(c),
             reason = string.Join("; ", ContactBlockers(c).Select(BlockerStep)), c.AddressStatus, c.SubmissionPreference, c.OutreachAuthorization }).ToArray();
     }
@@ -89,12 +84,6 @@ public sealed partial class DispatchService
         var campaign = Rules.Find(w.Campaigns, Rules.Required(p, "campaignId")); Rules.Version(campaign, p);
         if (Rules.MembershipLocked(w, campaign)) return campaign; // Safe repeat after release cannot enroll anyone or create another send.
         var changed = campaign.State != "Prepared";
-        if (campaign.LegacyGroupSelection && campaign.State == "Planning" && campaign.ContactIds.Length == 0 && campaign.GroupId.Length > 0)
-        {
-            var group = Rules.Find(w.Groups, campaign.GroupId);
-            campaign.ContactIds = w.Contacts.Where(c => Rules.Matches(c, group)).Select(c => c.Id).ToArray();
-            changed = true;
-        }
         ValidateMembers(w, campaign.ContactIds);
         foreach (var contactId in campaign.ContactIds)
         {
@@ -107,7 +96,7 @@ public sealed partial class DispatchService
                 Subject = subject, Body = Rules.Expand(campaign.BodyTemplate, contact), ContextVersion = thread.Version, Origin = "Campaign template" });
             changed = true;
         }
-        campaign.Audience = [.. campaign.ContactIds]; campaign.State = "Prepared"; campaign.LegacyGroupSelection = false;
+        campaign.Audience = [.. campaign.ContactIds]; campaign.State = "Prepared";
         if (changed) campaign.Version++;
         return campaign;
     }
@@ -168,7 +157,7 @@ public sealed partial class DispatchService
             if (!campaign.ContactIds.Contains(contact.Id)) { campaign.ContactIds = [.. campaign.ContactIds, contact.Id]; changed = true; }
             output.Add(draft);
         }
-        ValidateMembers(w, campaign.ContactIds); campaign.Audience = [.. campaign.ContactIds]; campaign.LegacyGroupSelection = false;
+        ValidateMembers(w, campaign.ContactIds); campaign.Audience = [.. campaign.ContactIds];
         if (changed) campaign.Version++;
         return new { campaign, drafts = output.ToArray() };
     }
@@ -215,7 +204,7 @@ public sealed partial class DispatchService
                 if (draft.Subject.Length == 0 || draft.Body.Length == 0 || draft.Subject.Contains("{{") || draft.Body.Contains("{{")) blockers.Add("incomplete_draft");
                 if (draft.To != contact.Email || draft.ContextVersion != Rules.Find(w.Threads, draft.ThreadId).Version) blockers.Add("stale_context");
                 if (draft.State != "Approved") blockers.Add("draft_approval_required");
-                else if (draft.ApprovedHash != Rules.ApprovalHash(draft, contact, Rules.Find(w.Threads, draft.ThreadId), mail.Identity)) blockers.Add("stale_approval");
+                else if (draft.ApprovedHash != Fingerprint(w, draft)) blockers.Add("stale_approval");
             }
             var codes = blockers.Distinct().ToArray();
             return new { contactId = id, contact.Name, contact.Email, draftIds = selected.Select(d => d.Id).ToArray(), blockers = codes,

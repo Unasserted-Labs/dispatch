@@ -15,7 +15,7 @@ public static class DispatchMcp
         var builder = Host.CreateApplicationBuilder(args.Where(a => a != "--mcp").ToArray());
         builder.Logging.ClearProviders(); builder.Logging.AddConsole(o => o.LogToStandardErrorThreshold = LogLevel.Trace);
         builder.Services.AddSingleton<AgentBridge>();
-        builder.Services.AddMcpServer().WithStdioServerTransport().WithTools<DispatchTools>();
+        builder.Services.AddMcpServer().WithStdioServerTransport().WithTools<DispatchTools>().WithTools<OutreachTools>().WithTools<MailboxTools>();
         await builder.Build().RunAsync();
     }
 }

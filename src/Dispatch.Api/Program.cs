@@ -22,7 +22,7 @@ if (port is < 1024 or > 65535) throw new InvalidOperationException("Choose a loc
 var address = $"http://127.0.0.1:{port}";
 var uiOrigin = builder.Configuration["Dispatch:UiOrigin"] ?? address;
 builder.WebHost.UseUrls(address).ConfigureKestrel(o => o.Limits.MaxRequestBodySize = 1024 * 1024);
-var dataDirectory = builder.Configuration["Dispatch:DataDirectory"] ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Unasserted", "Dispatch");
+var dataDirectory = builder.Configuration["Dispatch:DataDirectory"] ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Unasserted", "DispatchV2");
 var store = new DispatchStore(dataDirectory); builder.Services.AddSingleton(store);
 var keyDirectory = Path.Combine(store.DataDirectory, "protection-keys"); Directory.CreateDirectory(keyDirectory);
 if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(keyDirectory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
@@ -76,6 +76,9 @@ app.MapPost("/api/workspaces", (JsonElement body, HttpContext ctx, LocalAccess a
 app.MapPost("/api/action", (JsonElement body, HttpContext ctx, LocalAccess access, DispatchService service) => {
     var actor = access.Owner(ctx.Request); var input = body.TryGetProperty("input", out var value) ? value : JsonSerializer.SerializeToElement(new { });
     return Results.Json(service.Execute(Rules.Required(body, "workspaceId"), Rules.Required(body, "operation"), input, actor), DispatchStore.Json);
+});
+app.MapPost("/api/mail/test", async (HttpContext ctx, LocalAccess access, InboxMonitor inbox, CancellationToken ct) => {
+    access.Owner(ctx.Request); return Results.Json(await inbox.TestConnection(ct));
 });
 app.MapGet("/api/settings", (HttpContext ctx, LocalAccess access, MailSettings mail, ChatGptSession session) => {
     access.Owner(ctx.Request); return Results.Json(new { app = store.Get("app", new AppSettings()), mail = mail.PublicStatus, chatGpt = session.Status,

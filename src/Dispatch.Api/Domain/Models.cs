@@ -3,20 +3,17 @@ using System.Text.Json.Serialization;
 
 namespace Dispatch.Domain;
 
-public sealed class Workspace
+public sealed partial class Workspace
 {
-    public int SchemaVersion { get; set; } = 2;
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string Name { get; set; } = "My workspace";
     public string Instructions { get; set; } = "";
     public long Revision { get; set; }
     public List<Contact> Contacts { get; set; } = [];
-    public List<ContactGroup> Groups { get; set; } = [];
     public List<SavedFilter> SavedFilters { get; set; } = [];
     public List<CampaignFolder> Folders { get; set; } = [];
     public List<ContactReviewProposal> ContactReviewProposals { get; set; } = [];
     public List<ContactReviewDecision> ContactReviewHistory { get; set; } = [];
-    public List<string> MigrationNotices { get; set; } = [];
     public List<Campaign> Campaigns { get; set; } = [];
     public List<Conversation> Threads { get; set; } = [];
     public List<Letter> Messages { get; set; } = [];
@@ -25,13 +22,11 @@ public sealed class Workspace
     public List<InboxItem> Quarantine { get; set; } = [];
     public List<ReplyJob> ReplyJobs { get; set; } = [];
     public List<AuditEntry> Audit { get; set; } = [];
-    [JsonExtensionData] public Dictionary<string, JsonElement>? AdditionalData { get; set; }
 }
 public abstract class Record
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public int Version { get; set; } = 1;
-    [JsonExtensionData] public Dictionary<string, JsonElement>? AdditionalData { get; set; }
 }
 public sealed class Contact : Record
 {
@@ -91,34 +86,22 @@ public sealed class SavedFilter : Record
     public string[] OutreachAuthorizations { get; set; } = [];
     public bool? Suppressed { get; set; }
     public string[] ContactIds { get; set; } = [];
-    public string? LegacyGroupId { get; set; }
 }
 public sealed class CampaignFolder : Record
 {
     public string Name { get; set; } = "";
     public string? ParentId { get; set; }
 }
-public sealed class ContactGroup : Record
-{
-    public string Name { get; set; } = "";
-    public string Region { get; set; } = "";
-    public string Language { get; set; } = "";
-    public string[] Tags { get; set; } = [];
-    public string[] Genres { get; set; } = [];
-    public string[] ContactIds { get; set; } = [];
-}
-public sealed class Campaign : Record
+public sealed partial class Campaign : Record
 {
     public string Name { get; set; } = "";
     public string Instructions { get; set; } = "";
-    public string GroupId { get; set; } = "";
     public string SubjectTemplate { get; set; } = "";
     public string BodyTemplate { get; set; } = "";
     public string[] Audience { get; set; } = [];
     public string[] ContactIds { get; set; } = [];
     public string? FolderId { get; set; }
     public DateTimeOffset? ReleasedAt { get; set; }
-    public bool LegacyGroupSelection { get; set; }
     public string State { get; set; } = "Planning";
 }
 public sealed class Conversation : Record
@@ -129,7 +112,7 @@ public sealed class Conversation : Record
     public string Subject { get; set; } = "";
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
-public sealed class Letter : Record
+public sealed partial class Letter : Record
 {
     public string ThreadId { get; set; } = "";
     public string Direction { get; set; } = "Inbound";
@@ -143,7 +126,7 @@ public sealed class Letter : Record
     public bool Automatic { get; set; }
     public bool Simulated { get; set; }
 }
-public sealed class Draft : Record
+public sealed partial class Draft : Record
 {
     public string ThreadId { get; set; } = "";
     public string ContactId { get; set; } = "";
@@ -158,10 +141,10 @@ public sealed class Draft : Record
     public string? ApprovedBy { get; set; }
     public DateTimeOffset? ApprovedAt { get; set; }
     public DateTimeOffset? NotBefore { get; set; }
-    public int ApprovalHashVersion { get; set; } = 2;
 }
 public sealed class Delivery : Record
 {
+    public int Attempts { get; set; }
     public string DraftId { get; set; } = "";
     public int DraftVersion { get; set; }
     public string ApprovedHash { get; set; } = "";
@@ -170,7 +153,7 @@ public sealed class Delivery : Record
     public DateTimeOffset? CompletedAt { get; set; }
     public string Detail { get; set; } = "";
 }
-public sealed class InboxItem : Record
+public sealed partial class InboxItem : Record
 {
     public string ExternalId { get; set; } = "";
     public string MessageId { get; set; } = "";

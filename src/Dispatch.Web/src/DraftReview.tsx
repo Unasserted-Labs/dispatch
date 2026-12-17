@@ -33,6 +33,9 @@ export function DraftReviewEditor({
   const contact = workspace.contacts.find((c) => c.id === draft.contactId);
   const thread = workspace.threads.find((t) => t.id === draft.threadId);
   const [baseline, setBaseline] = useState(draft);
+  const campaign = workspace.campaigns.find((c) => c.id === baseline.campaignId);
+  const product = workspace.products.find((p) => p.id === baseline.productId);
+  const sample = workspace.contentSamples.find((s) => s.id === baseline.contentId);
   const [subject, setSubject] = useState(draft.subject);
   const [body, setBody] = useState(draft.body);
   const [schedule, setSchedule] = useState(dateInput(draft.notBefore));
@@ -110,12 +113,36 @@ export function DraftReviewEditor({
       <div className="draft-origin-line">
         <FileText size={13} />
         <span>{draft.origin}</span>
-        {draft.campaignId && (
-          <span>
-            · {workspace.campaigns.find((c) => c.id === draft.campaignId)?.name}
-          </span>
-        )}
+        {campaign && <span>· {campaign.name}</span>}
+        {baseline.locale && <span>· {baseline.locale}</span>}
       </div>
+      {(product || sample || baseline.summary) && (
+        <div className="inline-note">
+          {product && (
+            <p>
+              Prepared for {product.name} · Revision {baseline.productVersion}
+              {(campaign?.productId !== product.id ||
+                product.version !== baseline.productVersion ||
+                !product.approved) && (
+                <strong> · Product changed. Check the copy against the current facts.</strong>
+              )}
+            </p>
+          )}
+          {sample && (
+            <p>
+              Cited work{" "}
+              <a href={sample.url} target="_blank" rel="noreferrer">
+                {sample.title}
+              </a>
+            </p>
+          )}
+          {baseline.summary && (
+            <p>
+              <strong>Original preparation note</strong> · {baseline.summary}
+            </p>
+          )}
+        </div>
+      )}
       {changedElsewhere && (
         <div className="inline-note changed-since-opened" role="status">
           <strong>This draft changed since you opened it.</strong>

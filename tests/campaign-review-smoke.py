@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""Campaign/review/migration acceptance against the real server. No provider calls or mail delivery.
+"""Campaign/review acceptance against the real server. No provider calls or mail delivery.
 
 Uses the same DISPATCH_TEST_DLL / DISPATCH_EXECUTABLE overrides as smoke.py.
-The 35-contact migration fixture is synthetic; it is not the user's unavailable local database.
 """
 from __future__ import annotations
 
@@ -195,121 +194,9 @@ def feature_checks(app):
     print("PASS: explicit campaigns, evidence review, material approval changes, protected release, folders, composite filters and high-level MCP")
 
 
-def legacy_hash(draft, contact, thread):
-    identity = hashlib.sha256(b"capture|capture@dispatch.local||465|").hexdigest().upper()
-    payload = {"Id": draft["id"], "Version": draft["version"], "To": draft["to"], "Subject": draft["subject"], "Body": draft["body"],
-               "NotBefore": draft.get("notBefore"), "ContextVersion": draft["contextVersion"], "contactVersion": contact["version"], "threadVersion": thread["version"], "transportIdentity": identity}
-    return hashlib.sha256(json.dumps(payload, ensure_ascii=True, separators=(",", ":")).encode()).hexdigest().upper()
-
-
-def legacy_fixture(app):
-    app.data.mkdir(parents=True)
-    workspace = {"schemaVersion": 1, "id": "legacy-35", "name": "Synthetic legacy campaign work", "revision": 7, "instructions": "Preserve original research.",
-                 "contacts": [], "groups": [], "campaigns": [], "threads": [], "messages": [], "drafts": [], "deliveries": [], "quarantine": [], "replyJobs": [],
-                 "audit": [{"at": "2025-01-01T00:00:00+00:00", "actor": "owner", "action": "legacy_event", "entityId": "legacy-35"}], "unknownLegacyField": {"keep": "This extension must survive."}}
-    notes = {}
-    for i in range(35):
-        contact = {"id": f"contact-{i}", "version": 3, "name": f"Creator {i:02}", "email": f"legacy{i:02}@example.invalid", "language": "ja", "region": "Japan", "tags": ["creator"], "genres": ["roguelite"],
-                   "summary": f"Original research {i}.", "relationshipNotes": f"Original English note {i}\nKeep punctuation, phrasing, and line breaks exactly." if i < 26 else "",
-                   "sources": ["https://example.invalid/source"], "contactBasis": "Invited", "basisNote": "Previously reviewed business invitation.", "suppressed": False}
-        notes[contact["id"]] = contact["relationshipNotes"]
-        thread = {"id": f"thread-{i}", "version": 2, "contactId": contact["id"], "campaignId": None, "subject": f"Personal subject {i}", "updatedAt": "2025-01-01T00:00:00+00:00"}
-        draft = {"id": f"draft-{i}", "version": 4, "threadId": thread["id"], "contactId": contact["id"], "campaignId": None, "to": contact["email"], "subject": f"Personal subject {i}",
-                 "body": f"Unique personalized pitch {i}. Do not replace this text.", "origin": "Imported personalized draft", "state": "Draft", "contextVersion": 2,
-                 "approvedHash": None, "approvedBy": None, "approvedAt": None, "notBefore": None}
-        if i in (0, 1, 2):
-            draft.update(state="Queued" if i == 1 else "Approved", approvedBy="owner", approvedAt="2025-01-01T00:00:00+00:00")
-            if i == 1:
-                draft["notBefore"] = (dt.datetime.now(dt.timezone.utc).replace(microsecond=0) + dt.timedelta(minutes=20)).isoformat()
-            draft["approvedHash"] = legacy_hash(draft, contact, thread) if i != 2 else "UNVERIFIABLE_HASH"
-        if i == 1:
-            workspace["deliveries"].append({"id": "legacy-queued", "version": 1, "draftId": draft["id"], "draftVersion": draft["version"], "approvedHash": draft["approvedHash"], "state": "Queued", "dueAt": draft["notBefore"], "detail": "Original scheduled queue item."})
-        workspace["contacts"].append(contact)
-        workspace["threads"].append(thread)
-        workspace["drafts"].append(draft)
-    workspace["groups"].append({"id": "old-group", "version": 2, "name": "Legacy creators", "region": "Japan", "language": "ja", "tags": ["creator"], "genres": ["roguelite"], "contactIds": [c["id"] for c in workspace["contacts"]]})
-    workspace["campaigns"].append({"id": "old-released", "version": 5, "name": "Old protected snapshot", "instructions": "", "groupId": "old-group", "subjectTemplate": "Old", "bodyTemplate": "Old", "audience": ["contact-34"], "state": "Released"})
-    workspace["threads"].append({"id": "historical-thread", "version": 2, "contactId": "contact-0", "subject": "Historical correspondence", "updatedAt": "2024-01-01T00:00:00+00:00"})
-    workspace["messages"].append({"id": "historical-message", "version": 1, "threadId": "historical-thread", "direction": "Inbound", "subject": "Historical correspondence", "body": "Original correspondence stays unchanged.", "from": "legacy00@example.invalid", "to": "capture@dispatch.local", "messageId": "original@example.invalid", "at": "2024-01-01T00:00:00+00:00", "automatic": True, "simulated": True})
-    raw = json.dumps(workspace, ensure_ascii=False)
-    with contextlib.closing(sqlite3.connect(app.data / "dispatch.db")) as db, db:
-        db.execute("CREATE TABLE workspaces(id TEXT PRIMARY KEY,name TEXT NOT NULL,revision INTEGER NOT NULL,document TEXT NOT NULL)")
-        db.execute("INSERT INTO workspaces VALUES(?,?,?,?)", (workspace["id"], workspace["name"], workspace["revision"], raw))
-    return workspace, notes, raw
-
-
-def migration_checks(app):
-    original, notes, raw = legacy_fixture(app)
-    app.start()
-    w = original["id"]
-    state = app.snapshot(w)
-    require(state["schemaVersion"] == 2 and len(state["contacts"]) == 35 and len(state["drafts"]) == 35, "Migration must preserve all 35 contacts and personalized drafts")
-    require(sum(bool(c["relationshipNotes"]) for c in state["contacts"]) == 26 and all(c["relationshipNotes"] == notes[c["id"]] for c in state["contacts"]), "All 26 original English notes must survive byte-for-byte")
-    require(all(d["body"] == original["drafts"][i]["body"] and d["campaignId"] is None for i, d in enumerate(state["drafts"])), "Migration must not overwrite draft text or guess campaign associations")
-    require(state["unknownLegacyField"] == original["unknownLegacyField"] and state["messages"][0]["body"] == original["messages"][0]["body"] and state["audit"][0] == original["audit"][0], "Migration must preserve extensions and communication/audit history")
-    require(all(c["outreachAuthorization"] == "Approved" and c["addressStatus"] == "Unverified" for c in state["contacts"]), "Migration may preserve an owner decision but must not fabricate verification")
-    first = current(app, w, "drafts", "draft-0")
-    queued = current(app, w, "drafts", "draft-1")
-    require(first["state"] == "Approved" and first["approvalHashVersion"] == 2 and first["approvedHash"] != original["drafts"][0]["approvedHash"], "Verified legacy approval must translate to the new material hash without revocation")
-    require(queued["state"] == "Queued" and state["deliveries"][0]["state"] == "Queued" and queued["approvedHash"] == state["deliveries"][0]["approvedHash"], "Verified queued legacy release must survive migration")
-    require(current(app, w, "drafts", "draft-2")["state"] == "Draft", "An invalid legacy hash must not acquire new approval")
-    require(len(state["groups"]) == 1 and len(state["savedFilters"]) == 1, "Legacy groups must be retained and made available as saved filters")
-    result = app.action(w, "search_contacts", {"filterId": state["savedFilters"][0]["id"], "limit": 200})
-    require(result["total"] == 35, "The migrated composite filter must preserve its original group semantics")
-    status = app.action(w, "get_campaign_status", {"campaignId": "old-released"})
-    require(not status["canEditMembership"], "An old released campaign without releasedAt must remain protected")
-    app.action(w, "add_campaign_contacts", {"campaignId": "old-released", "version": 5, "contactIds": ["contact-0"]}, expected=409)
-    removable = app.action(w, "create_campaign", {"name": "Explicitly emptied group selection", "groupId": "old-group"})
-    removable = app.action(w, "remove_campaign_contacts", {"campaignId": removable["id"], "version": removable["version"], "contactIds": removable["contactIds"]})
-    removable = app.action(w, "prepare_campaign", {"campaignId": removable["id"], "version": removable["version"]})
-    require(removable["contactIds"] == [] and len(app.snapshot(w)["drafts"]) == 35, "An explicit membership removal must not be silently repopulated from an old group")
-    with contextlib.closing(sqlite3.connect(app.data / "dispatch.db")) as db:
-        backup = db.execute("SELECT original_document FROM workspace_migrations WHERE workspace_id=? AND from_schema=1", (w,)).fetchone()
-    require(backup and backup[0] == raw, "Migration must keep an exact durable copy of the pre-migration document")
-    contact = current(app, w, "contacts", "contact-0")
-    contact = app.action(w, "upsert_contact", {"id": contact["id"], "version": contact["version"], "email": contact["email"], "tags": ["creator", "selected"]})
-    require(current(app, w, "drafts", first["id"])["approvedHash"] == first["approvedHash"], "The first innocent post-migration edit must preserve valid approval")
-    # Explicitly cancel the old schedule before repairing associations. No queued item is moved behind the owner's back.
-    app.action(w, "cancel_draft", {"id": queued["id"], "version": queued["version"]})
-    campaign = app.action(w, "create_campaign", {"name": "Explicit 35-draft repair"})
-    selections = [{"id": d["id"], "version": d["version"], "contactId": d["contactId"]} for d in app.snapshot(w)["drafts"]]
-    repaired = app.action(w, "upsert_campaign_drafts", {"campaignId": campaign["id"], "version": campaign["version"], "items": selections})
-    campaign = repaired["campaign"]
-    require(len(campaign["contactIds"]) == 35 and len(repaired["drafts"]) == 35, "All 35 exact draft/contact selections must attach in one atomic repair")
-    campaign = app.action(w, "prepare_campaign", {"campaignId": campaign["id"], "version": campaign["version"]})
-    repaired_state = app.snapshot(w)
-    require(len(repaired_state["drafts"]) == 35 and all(d["body"] == original["drafts"][i]["body"] for i, d in enumerate(repaired_state["drafts"])), "Preparation after repair must preserve all existing personalized content")
-    require(all(c["relationshipNotes"] == notes[c["id"]] for c in repaired_state["contacts"]), "Repair must not rewrite English notes")
-    require(current(app, w, "drafts", first["id"])["approvedHash"] == first["approvedHash"], "Explicit campaign association alone cannot revoke a valid existing approval")
-    app.stop()
-    app.start()
-    require(len(app.snapshot(w)["drafts"]) == 35 and len(app.snapshot(w)["migrationNotices"]) == len(state["migrationNotices"]), "Migration and repair must be durable and idempotent across restarts")
-    with contextlib.closing(sqlite3.connect(app.data / "dispatch.db")) as db:
-        require(db.execute("SELECT count(*) FROM workspace_migrations WHERE workspace_id=?", (w,)).fetchone()[0] == 1, "Migration backup must not be overwritten on restart")
-    app.stop()
-    # An unsupported future schema must fail closed without rewriting its document.
-    with contextlib.closing(sqlite3.connect(app.data / "dispatch.db")) as db, db:
-        future = json.loads(db.execute("SELECT document FROM workspaces WHERE id=?", (w,)).fetchone()[0])
-        future["schemaVersion"] = 999
-        future_raw = json.dumps(future)
-        db.execute("UPDATE workspaces SET document=? WHERE id=?", (future_raw, w))
-    failed = False
-    try:
-        app.start()
-        app.process.wait(timeout=10)
-        failed = True
-    except (AssertionError, OSError):
-        failed = True
-    finally:
-        app.stop()
-    require(failed, "A future schema must fail safely rather than downgrade its data")
-    with contextlib.closing(sqlite3.connect(app.data / "dispatch.db")) as db:
-        require(db.execute("SELECT document FROM workspaces WHERE id=?", (w,)).fetchone()[0] == future_raw, "Future-schema rejection must leave original data untouched")
-    print("PASS: synthetic 35-contact/35-draft/26-note migration, exact backup, preserved approvals/queues/history, explicit repair and future-schema rejection")
-
 
 def main():
-    for label, check in (("features", feature_checks), ("migration", migration_checks)):
+    for label, check in (("features", feature_checks),):
         with tempfile.TemporaryDirectory(prefix=f"dispatch-{label}-") as directory:
             app = App(directory)
             try:

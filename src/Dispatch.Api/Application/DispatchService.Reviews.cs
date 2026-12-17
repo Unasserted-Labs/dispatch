@@ -47,16 +47,16 @@ public sealed partial class DispatchService
         foreach (var source in c.Sources) ValidateSource(source);
         // Profile imports never overwrite reviewed facts, suppression, restrictions or owner evidence.
         // The previous owner-only contactBasis API remains compatible, without claiming address verification.
-        if (a.Owner && p.TryGetProperty("contactBasis", out _)) ApplyLegacyPolicy(c, p);
-        var legacyReviewChanged = a.Owner && (oldBasis != c.ContactBasis || oldBasisNote != c.BasisNote) && p.TryGetProperty("contactBasis", out _);
-        if (legacyReviewChanged) { c.ReviewedBy = a.Actor; c.ReviewedAt = DateTimeOffset.UtcNow; }
+        if (a.Owner && p.TryGetProperty("contactBasis", out _)) ApplyContactBasis(c, p);
+        var basisChanged = a.Owner && (oldBasis != c.ContactBasis || oldBasisNote != c.BasisNote) && p.TryGetProperty("contactBasis", out _);
+        if (basisChanged) { c.ReviewedBy = a.Actor; c.ReviewedAt = DateTimeOffset.UtcNow; }
         if (created) w.Contacts.Add(c);
         else FinishContactChange(w, c, before, policyBefore);
-        if (legacyReviewChanged) RecordReview(w, c, a);
+        if (basisChanged) RecordReview(w, c, a);
         return c;
     }
 
-    private static void ApplyLegacyPolicy(Contact c, JsonElement p, bool force = false)
+    private static void ApplyContactBasis(Contact c, JsonElement p, bool force = false)
     {
         var basis = Choice(p, "contactBasis", ["Unknown", "Invited", "OptedIn", "ExistingRelationship"], c.ContactBasis);
         var note = Rules.Text(p, "basisNote", 2000, c.BasisNote);
@@ -82,7 +82,7 @@ public sealed partial class DispatchService
     {
         Owner(a); var c = Rules.Find(w.Contacts, Rules.Required(p, "id")); Rules.Version(c, p);
         var before = JsonSerializer.Serialize(c, DispatchStore.Json); var policyBefore = Rules.PolicyFingerprint(c);
-        ApplyLegacyPolicy(c, p, p.TryGetProperty("contactBasis", out _)); c.Suppressed = Rules.Flag(p, "suppressed", c.Suppressed);
+        ApplyContactBasis(c, p, p.TryGetProperty("contactBasis", out _)); c.Suppressed = Rules.Flag(p, "suppressed", c.Suppressed);
         c.SuppressionReason = Rules.Text(p, "suppressionReason", 2000, c.SuppressionReason);
         c.ReviewedAt = DateTimeOffset.UtcNow; c.ReviewedBy = a.Actor;
         FinishContactChange(w, c, before, policyBefore); RecordReview(w, c, a); return c;

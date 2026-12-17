@@ -1,3 +1,4 @@
+import { DeliveryPolicy } from "./Release";
 import { useEffect, useState } from "react";
 import {
   ArrowUpRight,
@@ -33,6 +34,8 @@ export function SettingsView({ open }: { open: OpenDialog }) {
   const [models, setModels] = useState<{ id: string; name: string }[]>([]);
   const [modelError, setModelError] = useState("");
   const [loadingModels, setLoadingModels] = useState(false);
+  const [testingMail, setTestingMail] = useState(false);
+  const [testResult, setTestResult] = useState("");
   const [theme, setTheme] = useState<ThemeMode>(readTheme);
   const [section, setSection] = useState("Workspace");
   useEffect(() => {
@@ -41,6 +44,20 @@ export function SettingsView({ open }: { open: OpenDialog }) {
     media.addEventListener("change", update);
     return () => media.removeEventListener("change", update);
   }, [theme]);
+  async function testMail() {
+    setTestingMail(true);
+    setTestResult("");
+    try {
+      const result = await api<{ detail: string }>("/api/mail/test", "POST");
+      setTestResult(result.detail);
+    } catch (error) {
+      setTestResult(
+        error instanceof Error ? error.message : "Could not verify the mailbox.",
+      );
+    } finally {
+      setTestingMail(false);
+    }
+  }
   async function loadModels() {
     setLoadingModels(true);
     setModelError("");
@@ -402,6 +419,19 @@ export function SettingsView({ open }: { open: OpenDialog }) {
                     </p>
                     <p>{settings.mailStatus}</p>
                   </div>
+                  <div>
+                    <Button
+                      type="button"
+                      disabled={busy || testingMail}
+                      onClick={() => void testMail()}
+                    >
+                      {testingMail ? "Testing connection…" : "Test connection"}
+                    </Button>
+                    <p role="status" className="field-hint">
+                      {testResult ||
+                        "Check SMTP sign-in and read access to Inbox and Sent without sending a message."}
+                    </p>
+                  </div>
                   <Field label="Route incoming mail to">
                     <select
                       value={mailboxWorkspace}
@@ -422,7 +452,7 @@ export function SettingsView({ open }: { open: OpenDialog }) {
                     Mailbox credentials and live SMTP delivery are configured
                     when starting DISPATCH.{" "}
                     <a
-                      href="https://github.com/Unasserted-Labs/dispatch/blob/feature/dispatch-v0/README.md"
+                      href="https://github.com/Unasserted-Labs/dispatch/blob/feature/dispatch-v2-creator-outreach/docs/mail.md"
                       target="_blank"
                       rel="noreferrer"
                     >
@@ -448,6 +478,7 @@ export function SettingsView({ open }: { open: OpenDialog }) {
                   </div>
                 </div>
               </form>
+              <DeliveryPolicy key={workspace.id + ":" + workspace.mailPolicies[0]?.version} />
             </section>
           </>
         )}

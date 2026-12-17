@@ -5,11 +5,16 @@ using Dispatch.Persistence;
 
 namespace Dispatch.Application;
 
-public sealed class DispatchWorker(DispatchStore store, MailSettings mail, MailTransport transport, InboxMonitor inbox, ReplyWriter writer, ILogger<DispatchWorker> logger) : BackgroundService
+public sealed class DispatchWorker(DispatchService service, DispatchStore store, MailSettings mail, MailTransport transport, InboxMonitor inbox, ReplyWriter writer, ILogger<DispatchWorker> logger) : BackgroundService
 {
+    public override Task StartAsync(CancellationToken cancellationToken)
+    {
+        // Do not expose a stale in-flight status via the owner API on restart.
+        Recover();
+        return base.StartAsync(cancellationToken);
+    }
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        Recover();
         await Task.WhenAll(DeliveryLoop(stoppingToken), InboxLoop(stoppingToken), ReplyLoop(stoppingToken));
     }
     private void Recover()
@@ -17,8 +22,6 @@ public sealed class DispatchWorker(DispatchStore store, MailSettings mail, MailT
         foreach (var header in store.List())
         {
             var snapshot = store.Read(header.Id);
-            if (WorkspaceMigrations.NeedsApprovalUpgrade(snapshot))
-                snapshot = store.Update(header.Id, w => { WorkspaceMigrations.UpgradeApprovals(w, mail.Identity); return w; });
             if (!snapshot.Deliveries.Any(d => d.State == "Sending") && !snapshot.ReplyJobs.Any(j => j.State == "Running")) continue;
             store.Update(header.Id, w => {
                 foreach (var delivery in w.Deliveries.Where(d => d.State == "Sending"))
@@ -40,34 +43,65 @@ public sealed class DispatchWorker(DispatchStore store, MailSettings mail, MailT
             await Task.Delay(TimeSpan.FromSeconds(2), ct);
         }
     }
+    private bool IsPaused(Workspace w) => w.MailPolicies.Any(p => p.Paused) ||
+        (mail.LiveSending && w.Deliveries.Count(d => d.State == "Submitted" && d.CompletedAt >= DateTimeOffset.UtcNow.AddDays(-1)) >= (w.MailPolicies.SingleOrDefault()?.DailyLimit ?? 25));
+
     private async Task DeliverOne(CancellationToken ct)
     {
-        foreach (var header in store.List())
+        foreach (var header in store.WorkspacesWithQueuedDeliveries())
         {
             var snapshot = store.Read(header.Id);
+            if (!inbox.CanSend(header.Id) || IsPaused(snapshot)) continue;
             var candidate = snapshot.Deliveries.FirstOrDefault(d => d.State == "Queued" && d.DueAt <= DateTimeOffset.UtcNow);
             if (candidate is null) continue;
             var envelope = store.Update<OutboundEnvelope?>(header.Id, w => {
+                if (IsPaused(w)) return null;
                 var delivery = Rules.Find(w.Deliveries, candidate.Id); if (delivery.State != "Queued") return null;
                 var d = Rules.Find(w.Drafts, delivery.DraftId); var c = Rules.Find(w.Contacts, d.ContactId); var t = Rules.Find(w.Threads, d.ThreadId);
                 if (d.State != "Queued" || d.Version != delivery.DraftVersion || !Rules.Eligible(c) || d.To != c.Email ||
-                    delivery.ApprovedHash != d.ApprovedHash || delivery.ApprovedHash != Rules.ApprovalHash(d, c, t, mail.Identity))
+                    delivery.ApprovedHash != d.ApprovedHash || delivery.ApprovedHash != service.Fingerprint(w, d) || !service.StillEligible(w, d))
                 { delivery.State = "Cancelled"; delivery.Detail = "Recipient, approval, provider or conversation changed before sending."; Rules.Invalidate(w, d); return null; }
-                delivery.State = "Sending"; d.State = "Sending";
+                delivery.Attempts++; delivery.State = "Sending"; d.State = "Sending";
                 var messages = w.Messages.Where(m => m.ThreadId == t.Id).OrderBy(m => m.At).ToArray();
-                return new(w.Id, delivery.Id, d.Id, t.Id, d.To, d.Subject, d.Body, messages.LastOrDefault()?.MessageId, messages.Select(m => m.MessageId).ToArray());
+                return new(w.Id, delivery.Id, d.Id, t.Id, d.To, d.Subject, DispatchService.RenderBody(w, d), messages.LastOrDefault()?.MessageId, messages.Select(m => m.MessageId).ToArray());
             });
             if (envelope is null) return;
             try
             {
-                var receipt = await transport.Send(envelope, ct);
+                var receipt = await transport.Send(service.RenderInventory(envelope), ct);
                 store.Update(header.Id, w => {
                     var delivery = Rules.Find(w.Deliveries, envelope.DeliveryId); delivery.State = receipt.State; delivery.CompletedAt = DateTimeOffset.UtcNow; delivery.Detail = receipt.Detail;
                     var d = Rules.Find(w.Drafts, envelope.DraftId); d.State = receipt.State == "Captured" ? "Captured" : "Sent";
-                    w.Messages.Add(new() { ThreadId = envelope.ThreadId, Direction = "Outbound", From = receipt.From, To = envelope.To,
+                    w.Messages.Add(new() { ThreadId = envelope.ThreadId, Direction = "Outbound", MailboxId = mail.MailboxId, From = receipt.From, To = envelope.To,
                         Subject = envelope.Subject, Body = envelope.Body, MessageId = receipt.MessageId, InReplyTo = envelope.InReplyTo, Simulated = receipt.State == "Captured" });
                     var t = Rules.Find(w.Threads, envelope.ThreadId); t.Version++; t.UpdatedAt = DateTimeOffset.UtcNow;
                     Rules.Audit(w, "delivery-worker", receipt.State, delivery.Id); return true;
+                });
+            }
+            catch (MailRejectedException refusal)
+            {
+                store.Update(header.Id, w => {
+                    var item = Rules.Find(w.Deliveries, envelope.DeliveryId);
+                    var draft = Rules.Find(w.Drafts, item.DraftId);
+                    if (refusal.IsTransient && item.Attempts < 3)
+                    {
+                        item.State = draft.State = "Queued";
+                        item.DueAt = DateTimeOffset.UtcNow.AddMinutes(item.Attempts * 5);
+                        item.Detail = "Temporary SMTP refusal. Retrying after revalidation.";
+                    }
+                    else
+                    {
+                        item.State = "Rejected";
+                        item.Detail = "SMTP server rejected the message. Review the recipient and mailbox.";
+                        Rules.Invalidate(w, draft);
+                        draft.State = "Draft";
+                        draft.ApprovedHash = null;
+                        draft.ApprovedAt = null;
+                        draft.ApprovedBy = null;
+                        draft.Version++;
+                    }
+                    Rules.Audit(w, "delivery-worker", item.State, item.Id);
+                    return true;
                 });
             }
             catch (Exception ex)
@@ -87,7 +121,7 @@ public sealed class DispatchWorker(DispatchStore store, MailSettings mail, MailT
         {
             try { await inbox.Poll(ct); }
             catch (Exception ex) when (!ct.IsCancellationRequested) { store.Set("mail-status", "IMAP sync failed (" + ex.GetType().Name + "). Verify mailbox configuration. No message cursor was skipped for the failed operation."); }
-            await Task.Delay(TimeSpan.FromSeconds(30), ct);
+            await Task.Delay(inbox.PollDelay, ct);
         }
     }
     private async Task ReplyLoop(CancellationToken ct)
@@ -101,7 +135,7 @@ public sealed class DispatchWorker(DispatchStore store, MailSettings mail, MailT
     }
     private async Task DraftOne(CancellationToken ct)
     {
-        foreach (var header in store.List())
+        foreach (var header in store.WorkspacesWithPendingReplies())
         {
             var snapshot = store.Read(header.Id); var candidate = snapshot.ReplyJobs.FirstOrDefault(j => j.State == "Pending");
             if (candidate is null) continue;
@@ -109,6 +143,7 @@ public sealed class DispatchWorker(DispatchStore store, MailSettings mail, MailT
                 var job = Rules.Find(w.ReplyJobs, candidate.Id); var t = Rules.Find(w.Threads, job.ThreadId);
                 if (job.State != "Pending") return false;
                 if (job.ContextVersion != t.Version || Rules.Find(w.Contacts, t.ContactId).Suppressed) { job.State = "Superseded"; return false; }
+                if (service.HandleReplyPolicy(w, job, t)) return false;
                 job.State = "Running"; return true;
             });
             if (!accepted) return;
@@ -120,7 +155,7 @@ public sealed class DispatchWorker(DispatchStore store, MailSettings mail, MailT
                 var response = await writer.Write(context, candidate, settings, ct);
                 store.Update(header.Id, w => {
                     var job = Rules.Find(w.ReplyJobs, candidate.Id); var t = Rules.Find(w.Threads, job.ThreadId); var c = Rules.Find(w.Contacts, t.ContactId);
-                    if (t.Version != job.ContextVersion || c.Suppressed || contextHash != ContextHash(w, candidate.ThreadId) || settings != store.Get("app", new AppSettings()))
+                    if (job.State != "Running" || t.Version != job.ContextVersion || c.Suppressed || contextHash != ContextHash(w, candidate.ThreadId) || settings != store.Get("app", new AppSettings()))
                     { job.State = "Superseded"; job.Detail = "The contact, conversation, instructions or provider changed during generation; output was discarded."; return true; }
                     if (response.Body.StartsWith("[NO REPLY]", StringComparison.Ordinal)) { job.State = "NoReplySuggested"; job.Detail = response.Body[..Math.Min(response.Body.Length, 1000)]; return true; }
                     w.Drafts.Add(new() { ThreadId = t.Id, ContactId = c.Id, CampaignId = t.CampaignId, To = c.Email,
@@ -146,6 +181,6 @@ public sealed class DispatchWorker(DispatchStore store, MailSettings mail, MailT
         return Rules.Hash(System.Text.Json.JsonSerializer.Serialize(new { workspace.Instructions,
             contact = new { contact.Id, contact.Name, contact.Email, contact.Language, contact.Region, contact.Tags, contact.Genres,
                 contact.Summary, contact.RelationshipNotes, contact.Sources, contact.PolicyVersion },
-            threadVersion = thread.Version, campaignInstructions = campaign?.Instructions }));
+            policy = workspace.MailPolicies.SingleOrDefault()?.Version, product = DispatchService.ProductStamp(workspace, new Draft { CampaignId = thread.CampaignId }), threadVersion = thread.Version, campaignInstructions = campaign?.Instructions }));
     }
 }

@@ -37,6 +37,7 @@ export function InboxView({
   );
   const contacts = workspace.contacts.filter(
     (c) =>
+      (category !== "Needs decision" || allowedThreads.some((t) => t.contactId === c.id && workspace.messages.some((m) => m.threadId === t.id && m.needsDecision))) &&
       (!campaignId || allowedThreads.some((t) => t.contactId === c.id)) &&
       `${c.name} ${c.email} ${c.tags.join(" ")}`
         .toLowerCase()
@@ -254,6 +255,8 @@ export function InboxView({
                   </span>
                 </button>
               )}
+              {m.intent && <Badge>{m.intent}</Badge>}
+              {m.needsDecision && <Button disabled={busy} onClick={() => void mutate("resolve_decision", {id:m.id,version:m.version}, "Marked reviewed.")}>Mark reviewed</Button>}
               <div className="message-body">{m.body}</div>
             </article>
           );
@@ -382,7 +385,7 @@ export function InboxView({
     <div className="correspondence-workspace">
       <div className="list-toolbar">
         <div className="queue-tabs" role="tablist" aria-label="Inbox category">
-          {["Correspondence", "Needs routing"].map((value) => (
+          {["Correspondence", "Needs decision", "Needs routing"].map((value) => (
             <button
               key={value}
               role="tab"
@@ -391,6 +394,7 @@ export function InboxView({
               onClick={() => setCategory(value)}
             >
               {value}
+              {value === "Needs decision" && <span>{workspace.messages.filter(m => m.needsDecision && allowedThreads.some(t => t.id === m.threadId)).length}</span>}
               {value === "Needs routing" && (
                 <span>{workspace.quarantine.length}</span>
               )}
