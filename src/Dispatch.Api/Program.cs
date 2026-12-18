@@ -131,7 +131,13 @@ app.MapPost("/auth/disconnect", async (HttpContext ctx, LocalAccess access, Chat
 app.MapGet("/api/models", async (HttpContext ctx, LocalAccess access, ChatGptSession session, CancellationToken ct) => { access.Owner(ctx.Request); return Results.Json(await session.Models(ct), DispatchStore.Json); });
 app.MapGet("/agent/catalog", (HttpContext ctx, LocalAccess access) => {
     var grant = access.Agent(ctx.Request); var workspace = store.Read(grant.WorkspaceId!);
-    return Results.Json(new { workspace = new { workspace.Id, workspace.Name }, grant.CanWrite, catalog = DispatchService.Catalog, examples = ActionExamples.All }, DispatchStore.Json);
+    return Results.Json(new { workspace = new { workspace.Id, workspace.Name, workspace.Revision }, grant.CanWrite, grant.GrantId,
+        server = DispatchMcp.Capabilities(),
+        delegatedCampaignIds = workspace.Campaigns.Where(c => grant.CanWrite && grant.GrantId != null &&
+            c.SelectionGrantId == grant.GrantId && !Rules.MembershipLocked(workspace,c)).Select(c => c.Id),
+        allowed = DispatchService.Available(grant),
+        guidance = "Compare tools/list with bridge and server tools. Restart the MCP process and refresh the client after upgrades. 401 means reconnect, 403 means insufficient scope, 409 means refresh records before retrying. Selection requires campaign delegation. Owner reviews setup, contact permission, keys and sending.",
+        catalog = DispatchService.Catalog, examples = ActionExamples.All }, DispatchStore.Json);
 });
 app.MapPost("/agent/action", (JsonElement body, HttpContext ctx, LocalAccess access, DispatchService service) => {
     var grant = access.Agent(ctx.Request); var input = body.TryGetProperty("input", out var value) ? value : JsonSerializer.SerializeToElement(new { });

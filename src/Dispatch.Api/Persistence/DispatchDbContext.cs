@@ -60,7 +60,9 @@ internal sealed class DispatchDbContext(DbContextOptions<DispatchDbContext> opti
                 .OnDelete(DeleteBehavior.Restrict);
 
         model.Entity<Contact>().Property(c => c.Email).UseCollation("NOCASE");
-        model.Entity<Contact>().HasIndex("WorkspaceId", "Email").IsUnique();
+        model.Entity<Contact>().HasIndex("WorkspaceId", "Email").IsUnique().HasFilter("Email <> ''");
+        Link<ContactRoute, Contact>("ContactId");
+        model.Entity<ContactRoute>().HasIndex("WorkspaceId", "ContactId", "Kind", "Destination").IsUnique();
         model.Entity<ContactReviewDecision>().Property(x => x.Decision)
             .HasConversion(x => x.GetRawText(), x => JsonSerializer.Deserialize<JsonElement>(x, DispatchStore.Json));
         model.Ignore<ReviewEvidence>();
@@ -83,6 +85,9 @@ internal sealed class DispatchDbContext(DbContextOptions<DispatchDbContext> opti
         Link<CampaignRecipient, Contact>("ContactId");
         Link<Campaign, CampaignFolder>("FolderId");
         Link<CampaignFolder, CampaignFolder>("ParentId");
+        Link<SelectionDecision, Campaign>("CampaignId");
+        Link<SelectionDecision, Contact>("ContactId");
+        model.Entity<SelectionDecision>().HasIndex("WorkspaceId", "CampaignId", "ContactId", "RowId");
         Link<ReleaseReceipt, Campaign>("CampaignId");
         Link<MailPolicy, Campaign>("CampaignId");
         Link<Conversation, Contact>("ContactId");
@@ -144,6 +149,16 @@ internal sealed class DispatchDbContext(DbContextOptions<DispatchDbContext> opti
         {
             campaign.ContactIds = byCampaign[campaign.Id].ToArray();
             campaign.Audience = [.. campaign.ContactIds];
+        }
+        foreach (var route in w.ContactRoutes.Where(r => r.Kind == "Email" && r.Status != "Observed"))
+        {
+            var contact = w.Contacts.FirstOrDefault(c => c.Id == route.ContactId && c.Email == route.Destination);
+            if (contact != null) contact.RouteHold = true;
+        }
+        foreach (var proposal in w.ContactReviewProposals.Where(p => p.Status == "Pending" && p.Restrictive))
+        {
+            var contact = w.Contacts.FirstOrDefault(c => c.Id == proposal.ContactId && c.Email == proposal.Email);
+            if (contact != null) contact.EvidenceHold = true;
         }
         return w;
     }

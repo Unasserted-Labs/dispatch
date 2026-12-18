@@ -392,6 +392,7 @@ async function completeCampaignFlow({ page, dialog, navigate, command, current, 
   const status = await command('get_campaign_status', { campaignId: bulk.id });
   assert.equal(status.recipients, 35); assert.equal(status.drafts.Draft, 35);
   assert.ok(status.blockers.some(b => b.code === 'owner_review_required' && b.count === 35));
+  await page.getByText('35 candidates', { exact: true }).waitFor();
   await page.screenshot({ path: path.join(output, 'campaign-35-drafts.png'), fullPage: true });
   await page.getByRole('button', { name: 'Review batch', exact: true }).click();
   await dialog().locator('.release-row summary').first().click();

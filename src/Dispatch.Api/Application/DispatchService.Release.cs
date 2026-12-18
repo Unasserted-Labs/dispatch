@@ -23,6 +23,7 @@ public sealed partial class DispatchService
     private string? Hold(Workspace w, Draft d)
     {
         var c = Rules.Find(w.Contacts, d.ContactId);
+        if (c.EvidenceHold) return "Resolve conflicting evidence";
         if (c.Suppressed || c.SubmissionPreference == "NoPitches" || c.AddressStatus == "Invalid") return "Blocked by recipient policy";
         if (d.To != c.Email || d.ContextVersion != Rules.Find(w.Threads, d.ThreadId).Version) return "Conversation changed";
         if (!Rules.Eligible(c)) return "Contact decision required";

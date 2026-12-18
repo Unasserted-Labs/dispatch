@@ -1,3 +1,4 @@
+import { CreatorDecisions } from "./CreatorDecisions";
 import { BatchRelease } from "./Release";
 import { CampaignProduct } from "./Outreach";
 import { useEffect, useState } from "react";
@@ -41,7 +42,9 @@ export function CampaignsView({
     for (const f of workspace.folders || [])
       if (f.parentId && folders.has(f.parentId)) folders.add(f.id);
   const campaigns = workspace.campaigns.filter(
-    (c) => !selectedFolderId || (!!c.folderId && folders.has(c.folderId)),
+    (c) =>
+      c.state !== "Archived" &&
+      (!selectedFolderId || (!!c.folderId && folders.has(c.folderId))),
   );
   const campaign =
     workspace.campaigns.find((c) => c.id === selectedCampaignId) ||
@@ -87,6 +90,14 @@ export function CampaignsView({
         Start with contacts, add drafts when they are ready, and work through
         the review queue. Email setup can wait until delivery.
       </EmptyState>
+    );
+  if (campaign.state === "Archived")
+    return (
+      <section className="campaign-brief">
+        <h2>{campaign.name} · Archived</h2>
+        <p className="preserve-lines">{campaign.instructions}</p>
+        <CreatorDecisions campaign={campaign} key={campaign.id} />
+      </section>
     );
   const contactIds = campaign.contactIds || campaign.audience || [];
   const contacts = contactIds
@@ -291,6 +302,10 @@ export function CampaignsView({
                 <p className="preserve-lines">{campaign.instructions}</p>
               </section>
             )}
+            <CreatorDecisions
+              campaign={campaign}
+              key={campaign.id + campaign.version}
+            />
             <CampaignMembership
               key={campaign.id}
               campaign={campaign}

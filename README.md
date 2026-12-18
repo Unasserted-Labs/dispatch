@@ -200,3 +200,11 @@ Build the frontend first using the earlier commands. Linux environments may need
 ## Current boundaries
 
 One local owner, one configured mailbox, one ChatGPT connection and up to 200 explicit campaign members. The process must stay running to poll mail and deliver queued messages. The included mail adapter uses password authentication over TLS and sends plain text. Use the original mailbox for attachments, detailed bounce inspection and uncertain delivery. The external agent handles research and translation. Steamworks attribution is entered manually. There is no direct key generation or automatic creator verification.
+
+### Upgrading creator research
+
+On startup with pending migrations and an existing database, Dispatch uses SQLite online backup and checks integrity and foreign keys before migrating. A failed check stops startup. Keep the private `backups/pre-upgrade-*.db` files with the rest of the protected data directory. They include correspondence. They do not contain the separate protection key ring.
+
+The repair keeps all proposals. It supersedes evidence for replaced addresses, earlier owner-reviewed findings and duplicate pending work. Prohibitions take precedence over positive research. Tags alone preserve reviews. The upgrade never infers creator identity, selection or contact permission from tags or notes. Add manual routes only from verified research.
+
+To roll back, stop Dispatch and preserve the entire current directory first. In a separate copy of that directory move the database and any matching `-wal` and `-shm` files aside. Copy the verified snapshot into that copy as `dispatch-v2.db`, keeping the original keys. Start the matching prior build against the copy with external mail disabled. Check contacts, campaigns, pending work and delivery history before reconnecting mail. Reconcile anything sent since the snapshot to prevent duplicate delivery.

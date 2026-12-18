@@ -35,7 +35,7 @@ public sealed class LocalAccess(DispatchStore store)
         if (!bearer.StartsWith("Bearer ", StringComparison.Ordinal) || bearer.Length > 512) throw new DomainError("Agent authentication required.", 401);
         var hash = Rules.Hash(bearer[7..]);
         var grant = store.Get<List<Grant>>("grants", []).FirstOrDefault(g => !g.Revoked && Same(g.TokenHash, hash));
-        return grant is null ? throw new DomainError("Agent connection is invalid or revoked.", 401) : new("agent:" + grant.Name, grant.WorkspaceId, false, grant.CanWrite);
+        return grant is null ? throw new DomainError("Agent connection is invalid or revoked.", 401) : new("agent:" + grant.Name, grant.WorkspaceId, false, grant.CanWrite, grant.Id);
     }
     public object ListGrants() => store.Get<List<Grant>>("grants", []).Select(g => new { g.Id, g.Name, g.WorkspaceId, g.CanWrite, g.Revoked }).ToArray();
     public ConnectionGrant CreateGrant(string workspace, string name, bool canWrite)

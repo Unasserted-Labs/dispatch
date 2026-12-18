@@ -33,8 +33,7 @@ export function latestProposal(
       (p) =>
         p.contactId === contact.id &&
         p.status === "Pending" &&
-        p.email === contact.email &&
-        p.contactVersion === contact.version,
+        p.email === contact.email,
     )
     .at(-1);
 }
@@ -89,6 +88,13 @@ export function ContactEvidence({
   showHistory?: boolean;
 }) {
   const { workspace } = useApp();
+  const previous = workspace.audit
+    .filter(
+      (a) =>
+        a.entityId === contact.id && a.action.startsWith("previous_email:"),
+    )
+    .at(-1)
+    ?.action.slice("previous_email:".length);
   const history = workspace.threads
     .filter((t) => t.contactId === contact.id)
     .slice()
@@ -104,7 +110,13 @@ export function ContactEvidence({
         <span className="avatar">{contact.name.slice(0, 2).toUpperCase()}</span>
         <div>
           <strong>{contact.name}</strong>
-          <span>{contact.email}</span>
+          <span>
+            {!contact.reviewedAt &&
+              previous &&
+              previous !== contact.email &&
+              previous + " → "}
+            {contact.email}
+          </span>
         </div>
         <Badge tone={eligible(contact) ? "good" : "neutral"}>
           {contactReviewLabel(contact)}
@@ -141,7 +153,24 @@ export function ContactEvidence({
               "The agent prepared these findings for your review."}
           </p>
           <div className="tag-list">
+            {contact.evidenceHold && (
+              <strong>Outreach paused pending review</strong>
+            )}
+            {contact.addressStatus !== proposal.addressStatus && (
+              <span>{addressLabels[contact.addressStatus]} → </span>
+            )}
             <Badge>{addressLabels[proposal.addressStatus]}</Badge>
+            {contact.submissionPreference !== proposal.submissionPreference && (
+              <span>{preferenceLabels[contact.submissionPreference]} → </span>
+            )}
+            {contact.submissionRestrictions !==
+              proposal.submissionRestrictions && (
+              <p>
+                Restrictions changed from{" "}
+                {contact.submissionRestrictions || "none"} to{" "}
+                {proposal.submissionRestrictions || "none"}
+              </p>
+            )}
             <Badge>{preferenceLabels[proposal.submissionPreference]}</Badge>
           </div>
           <small>
@@ -688,6 +717,26 @@ export function InlineContactReview({
   return (
     <div className="inline-contact-review">
       <ContactEvidence contact={contact} proposal={proposal} showHistory />
+      {proposal && !changedElsewhere && (
+        <Button
+          disabled={busy}
+          onClick={async () => {
+            const result = await mutate<Contact>(
+              "review_contact",
+              {
+                id: contact.id,
+                version: contact.version,
+                proposalId: proposal.id,
+                rejectProposal: true,
+              },
+              "Proposal rejected. Prior decision retained.",
+            );
+            if (result) setDecision(reviewDecision(result));
+          }}
+        >
+          Reject proposal and keep prior decision
+        </Button>
+      )}
       {changedElsewhere && (
         <div className="inline-note changed-since-opened" role="status">
           <strong>This contact changed since you opened the review.</strong>

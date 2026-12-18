@@ -14,6 +14,8 @@ export interface Contact extends Entity {
   sources: string[];
   contactBasis: string;
   basisNote: string;
+  evidenceHold: boolean;
+  routeHold?: boolean;
   suppressed: boolean;
   addressStatus: "Unverified" | "Verified" | "Invalid";
   submissionPreference: "Unknown" | "OpenToPitches" | "OptInOnly" | "NoPitches";
@@ -39,7 +41,7 @@ export interface ContactReviewProposal extends Entity {
   evidence: EvidenceReference[];
   summary: string;
   submissionRestrictions: string;
-  status: "Pending" | "Accepted" | "Rejected";
+  status: "Pending" | "Accepted" | "Rejected" | "Superseded";
   proposedBy: string;
   proposedAt: string;
   reviewedBy: string | null;
@@ -124,6 +126,7 @@ export interface Attribution extends Entity {
   wishlists: number;
 }
 export interface Campaign extends Entity {
+  selectionGrantId?: string | null;
   productId?: string | null;
   name: string;
   instructions: string;
@@ -208,6 +211,27 @@ export interface ReplyJob extends Entity {
   detail: string;
 }
 export interface Workspace {
+  suggestedName?: string | null;
+  suggestedInstructions?: string | null;
+  suggestedBy?: string | null;
+  selectionHistory: {
+    campaignId: string;
+    contactId: string;
+    choice: string;
+    actor: string;
+    reason: string;
+    evidence: string[];
+    at: string;
+  }[];
+  contactRoutes: {
+    version: number;
+    contactId: string;
+    destination: string;
+    kind: string;
+    source: string;
+    status: string;
+    notes: string;
+  }[];
   mailPolicies: import("./Release").Policy[];
   id: string;
   name: string;
@@ -328,23 +352,28 @@ export type DialogState =
 export type OpenDialog = (dialog: DialogState) => void;
 
 export const eligible = (c: Contact) =>
+  !!c.email &&
+  !c.evidenceHold &&
+  !c.routeHold &&
   !c.suppressed &&
   c.addressStatus !== "Invalid" &&
   c.outreachAuthorization === "Approved" &&
   c.submissionPreference !== "NoPitches" &&
   (c.submissionPreference !== "OptInOnly" || c.contactBasis === "OptedIn");
 export const contactReviewLabel = (c: Contact) =>
-  c.suppressed
-    ? "Suppressed"
-    : c.addressStatus === "Invalid"
-      ? "Invalid address"
-      : c.submissionPreference === "NoPitches"
-        ? "No pitches"
-        : c.outreachAuthorization === "Declined"
-          ? "Not authorized"
-          : eligible(c)
-            ? "Authorized"
-            : "Needs review";
+  c.routeHold
+    ? "Email route on hold"
+    : c.suppressed
+      ? "Suppressed"
+      : c.addressStatus === "Invalid"
+        ? "Invalid address"
+        : c.submissionPreference === "NoPitches"
+          ? "No pitches"
+          : c.outreachAuthorization === "Declined"
+            ? "Not authorized"
+            : eligible(c)
+              ? "Authorized"
+              : "Needs review";
 export const emptyFilter = (): ContactFilterCriteria => ({
   query: "",
   tagsAll: [],

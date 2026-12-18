@@ -161,7 +161,8 @@ def mcp_checks(app, token, workspace):
             send({"jsonrpc": "2.0", "method": "notifications/initialized"})
             send({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
             names = {tool["name"] for tool in result(2)["tools"]}
-            required = {"list_dispatch_actions", "perform_dispatch_action", "get_brief", "get_creator_context",
+            required = {"campaign_decisions", "select_creators", "preview_merge", "replace_campaign_contacts",
+                        "propose_workspace", "create_product_draft", "upsert_contacts", "save_contact_routes", "list_dispatch_actions", "perform_dispatch_action", "get_brief", "get_creator_context",
                         "preview_audience", "get_product_context", "upsert_creator_evidence", "prepare_wave",
                         "preparation_status", "inventory_summary", "record_coverage", "get_performance",
                         "dispatch_review_inbox", "dispatch_prepare_reply"}
@@ -171,6 +172,8 @@ def mcp_checks(app, token, workspace):
             require(not response.get("isError"), "MCP catalog failed")
             catalog = json.loads(next(c["text"] for c in response["content"] if c["type"] == "text"))
             require(catalog["workspace"]["id"] == workspace, "MCP did not use its scoped workspace")
+            require(set(catalog["bridge"]["tools"]) == names == set(catalog["server"]["tools"]), "MCP tool drift")
+            require(catalog["bridge"]["build"] == catalog["server"]["build"], "Mismatched bridge")
             send({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "perform_dispatch_action", "arguments": {"operation": "approve_draft", "inputJson": "{}"}}})
             require(result(4).get("isError") is True, "MCP must reject approval")
             for i, tool in enumerate(("get_brief", "dispatch_review_inbox", "get_performance"), start=5):

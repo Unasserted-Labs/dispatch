@@ -10,12 +10,21 @@ namespace Dispatch.Integrations;
 
 public static class DispatchMcp
 {
+    public static object Capabilities()
+    {
+        var types = new[] { typeof(DispatchTools), typeof(OutreachTools), typeof(MailboxTools), typeof(CreatorTools) };
+        var tools = types.SelectMany(t => t.GetMethods()).Where(m => m.IsDefined(typeof(McpServerToolAttribute), false))
+            .Select(m => m.Name).Order().ToArray();
+        var assembly = typeof(DispatchMcp).Assembly;
+        return new { build = assembly.ManifestModule.ModuleVersionId, version = assembly.GetName().Version, count = tools.Length, tools };
+    }
+
     public static async Task Run(string[] args)
     {
         var builder = Host.CreateApplicationBuilder(args.Where(a => a != "--mcp").ToArray());
         builder.Logging.ClearProviders(); builder.Logging.AddConsole(o => o.LogToStandardErrorThreshold = LogLevel.Trace);
         builder.Services.AddSingleton<AgentBridge>();
-        builder.Services.AddMcpServer().WithStdioServerTransport().WithTools<DispatchTools>().WithTools<OutreachTools>().WithTools<MailboxTools>();
+        builder.Services.AddMcpServer().WithStdioServerTransport().WithTools<DispatchTools>().WithTools<OutreachTools>().WithTools<MailboxTools>().WithTools<CreatorTools>();
         await builder.Build().RunAsync();
     }
 }
@@ -57,7 +66,12 @@ public sealed class AgentBridge : IDisposable
 public sealed class DispatchTools(AgentBridge bridge)
 {
     [McpServerTool, Description("Discover this connection's workspace, allowed preparation operations, and input schemas. Never grants send or approval permission.")]
-    public Task<string> list_dispatch_actions(CancellationToken cancellationToken) => bridge.Read("/agent/catalog", cancellationToken);
+    public async Task<string> list_dispatch_actions(CancellationToken cancellationToken)
+    {
+        var data = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(await bridge.Read("/agent/catalog", cancellationToken))!;
+        data["bridge"] = JsonSerializer.SerializeToElement(DispatchMcp.Capabilities());
+        return JsonSerializer.Serialize(data);
+    }
 
     [McpServerTool, Description("Perform a read or preparation operation in the connection's workspace. Use summarized research plus source URLs, never a raw research corpus. Agents cannot approve, send, modify permission, or access credentials. Supply inputJson as a JSON object; use the catalog for fields and required versions.")]
     public Task<string> perform_dispatch_action(string operation, string inputJson, CancellationToken cancellationToken) => bridge.Perform(operation, inputJson, cancellationToken);
