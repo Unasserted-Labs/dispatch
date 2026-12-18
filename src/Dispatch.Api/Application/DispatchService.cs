@@ -8,8 +8,8 @@ namespace Dispatch.Application;
 /// <summary>UI and agent transports share these commands. Authorization is not delegated to a model.</summary>
 public sealed partial class DispatchService(DispatchStore store, MailSettings mail, Microsoft.AspNetCore.DataProtection.IDataProtectionProvider keyProtection)
 {
-    private static readonly HashSet<string> Reads = ["list_contacts", "search_contacts", ..OutreachReads, "inventory_summary", "review_inbox", "list_filters", "list_folders", "list_campaigns", "list_threads", "get_context", "get_contact_context", "get_thread_messages", "list_drafts", "campaign_preview", "campaign_status", "get_campaign_status"];
-    private static readonly HashSet<string> AgentWrites = ["upsert_contact", "upsert_contacts", ..OutreachWrites, "select_creators", "save_contact_route", "save_filter", "create_campaign", "save_campaign", "prepare_campaign", "add_campaign_contacts", "remove_campaign_contacts", "upsert_campaign_drafts", "propose_contact_review", "save_draft", "create_drafts", "save_folder", "move_campaign"];
+    private static readonly HashSet<string> Reads = ["list_contacts", "search_contacts", ..OutreachReads, "inventory_summary", "review_inbox", "list_filters", "list_folders", "preview_merge", "list_campaigns", "list_threads", "get_context", "get_contact_context", "get_thread_messages", "list_drafts", "campaign_preview", "campaign_status", "get_campaign_status"];
+    private static readonly HashSet<string> AgentWrites = ["upsert_contact", "upsert_contacts", ..OutreachWrites, "select_creators", "save_contact_route", "save_filter", "create_campaign", "save_campaign", "replace_campaign_contacts", "prepare_campaign", "add_campaign_contacts", "remove_campaign_contacts", "upsert_campaign_drafts", "propose_contact_review", "save_draft", "create_drafts", "save_folder", "move_campaign"];
     public static object Catalog => new {
         outreach = Dispatch.Integrations.OutreachTools.Examples, reads = Reads.Order().ToArray(), preparation = AgentWrites.Order().ToArray(),
         policy = "Agent connections are workspace-scoped. They cannot approve, send, release campaigns, change contact permission, access credentials, or enable a live provider. Imported research is a summary with source pointers, not a research corpus."
@@ -40,7 +40,8 @@ public sealed partial class DispatchService(DispatchStore store, MailSettings ma
             "search_contacts" => SearchContacts(w, p),
             "list_filters" => w.SavedFilters.Skip(offset).Take(200).ToArray(),
             "list_folders" => w.Folders.Skip(offset).Take(200).ToArray(),
-            "list_campaigns" => w.Campaigns.Skip(offset).Take(200).ToArray(),
+            "preview_merge" => MergePlan(w, p),
+            "list_campaigns" => w.Campaigns.Where(c => c.State != "Archived" || p.TryGetProperty("includeArchived", out var flag) && flag.ValueKind == JsonValueKind.True).Skip(offset).Take(200).ToArray(),
             "list_threads" => w.Threads.Where(t => contactId.Length == 0 || t.ContactId == contactId).OrderByDescending(t => t.UpdatedAt).Skip(offset).Take(100).ToArray(),
             "list_drafts" => w.Drafts.Where(d => contactId.Length == 0 || d.ContactId == contactId).Reverse().Skip(offset).Take(100).ToArray(),
             "get_context" => Context(w, Rules.Required(p, "threadId")),
@@ -67,6 +68,9 @@ public sealed partial class DispatchService(DispatchStore store, MailSettings ma
             "delete_folder" => DeleteFolder(w, p, a),
             "move_campaign" => MoveCampaign(w, p),
             "create_campaign" => CreateCampaign(w, p),
+            "archive_campaign" => Archive(w, p, a),
+            "apply_merge" => ApplyMerge(w, p, a),
+            "replace_campaign_contacts" => ChangeCampaignContacts(w, p, false, true),
             "save_campaign" => SaveCampaign(w, p),
             "add_campaign_contacts" => ChangeCampaignContacts(w, p, true),
             "remove_campaign_contacts" => ChangeCampaignContacts(w, p, false),

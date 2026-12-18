@@ -63,6 +63,20 @@ def exercise(app):
     require(changed["members"] == 1 and len(state()["selectionHistory"]) == 3, "Reserve history")
     require(state()["contacts"][1]["outreachAuthorization"] == "Unreviewed", "Selection authorized contact")
     op("add_campaign_contacts", {**target, "version": changed["version"], "contactIds": [manual[1]["id"]]}, 409)
+    source = op("create_campaign", {"name": "Research", "instructions": "Keep notes"})
+    op("save_campaign", {**ref(source), "contactIds": []}, 400)
+    source = op("replace_campaign_contacts", {"campaignId": source["id"], "version": 1, "contactIds": [c["id"]]})
+    merge = {"sourceId": source["id"], "targetId": audience["id"]}
+    old = op("preview_merge", merge)
+    op("save_campaign", {**ref(source), "name": "Findings"})
+    op("apply_merge", {**merge, "digest": old["digest"]}, 409, owner=True)
+    plan = op("preview_merge", merge)
+    apply = {**merge, "digest": plan["digest"]}
+    op("apply_merge", apply, 403)
+    result = op("apply_merge", apply, owner=True)
+    require(result == op("apply_merge", apply, owner=True) and result["members"] == 2, "Merge replay")
+    require(result["instructions"] == "Keep notes" and result["contactIds"] == plan["contactIds"], "Merge mismatch")
+    require(len(op("list_campaigns")) == 2 and len(op("list_campaigns", {"includeArchived": True})) == 3, "Archive")
 
 if __name__ == "__main__":
     with TemporaryDirectory() as directory:

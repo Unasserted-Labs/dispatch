@@ -15,7 +15,7 @@ public sealed partial class DispatchService
         "get_brief" => new {
             w.Name, w.Revision, contacts = w.Contacts.Count, channels = w.CreatorChannels.Count,
             products = w.Products.Where(x => x.Approved).Take(25).Select(x => new { x.Id, x.Version, x.Name, x.Languages }).ToArray(),
-            campaigns = w.Campaigns.TakeLast(25).Select(x => new { x.Id, x.Version, x.Name, x.ProductId, x.State, members = x.ContactIds.Length }).ToArray(),
+            campaigns = w.Campaigns.Where(c => c.State != "Archived").TakeLast(25).Select(x => new { x.Id, x.Version, x.Name, x.ProductId, x.State, members = x.ContactIds.Length }).ToArray(),
             draftsForReview = w.Drafts.Count(d => d.State == "Draft"), unknownSubmissions = w.Deliveries.Count(d => d.State == "Unknown"),
             pendingEvidence = w.ContactReviewProposals.Count(x => x.Status == "Pending")
         },

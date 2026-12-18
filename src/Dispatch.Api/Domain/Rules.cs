@@ -60,7 +60,7 @@ public static class Rules
     public static string ApprovalHash(Draft d, Contact c, Conversation t, string transportIdentity) => Hash(JsonSerializer.Serialize(new { hashVersion = 3, d.ReservationId, d.Id, d.Version, d.To, d.Subject, d.Body, d.NotBefore, d.ContextVersion, recipient = c.Email, policyVersion = c.PolicyVersion, threadVersion = t.Version, transportIdentity }));
     public static string PolicyFingerprint(Contact c) => Hash(JsonSerializer.Serialize(new { c.Name, c.Email, c.ContactBasis, c.Suppressed, c.AddressStatus, c.SubmissionPreference, c.SubmissionRestrictions, c.OutreachAuthorization, c.ReviewNote, c.ReviewEvidence }));
     public static bool Protected(Draft d) => d.State is "Sent" or "Captured" or "Sending" or "Unknown";
-    public static bool MembershipLocked(Workspace w, Campaign campaign) => campaign.ReleasedAt is not null || campaign.State == "Released" ||
+    public static bool MembershipLocked(Workspace w, Campaign campaign) => campaign.ReleasedAt is not null || campaign.State is "Released" or "Archived" ||
         w.Drafts.Any(d => d.CampaignId == campaign.Id && (d.State == "Queued" || Protected(d))) ||
         w.Deliveries.Any(delivery => delivery.State is not "Cancelled" && w.Drafts.Any(d => d.Id == delivery.DraftId && d.CampaignId == campaign.Id));
     public static void Invalidate(Workspace w, Draft d)

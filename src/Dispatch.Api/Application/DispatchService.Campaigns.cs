@@ -23,6 +23,10 @@ public sealed partial class DispatchService
     private static Campaign SaveCampaign(Workspace w, JsonElement p)
     {
         var campaign = Rules.Find(w.Campaigns, Rules.Required(p, "id")); Rules.Version(campaign, p);
+        if (campaign.State == "Archived") throw new DomainError("Archived campaigns are read-only.",409);
+        foreach (var field in p.EnumerateObject())
+            if (field.Name is not ("id" or "version" or "name" or "instructions" or "subjectTemplate" or "bodyTemplate" or "folderId"))
+                throw new DomainError($"Unsupported campaign field {field.Name}. For membership use replace_campaign_contacts with campaignId, version and contactIds.");
         var before = JsonSerializer.Serialize(campaign, DispatchStore.Json);
         var instructions = Rules.Text(p, "instructions", 6000, campaign.Instructions);
         if (instructions != campaign.Instructions)
@@ -50,16 +54,18 @@ public sealed partial class DispatchService
         if (Rules.MembershipLocked(w, campaign)) throw new DomainError("This campaign has a released or protected audience. Create another campaign for membership changes; its existing communications remain unchanged.", 409);
     }
 
-    private static Campaign ChangeCampaignContacts(Workspace w, JsonElement p, bool add)
+    private static Campaign ChangeCampaignContacts(Workspace w, JsonElement p, bool add, bool replace = false)
     {
         var campaign = Rules.Find(w.Campaigns, Rules.Required(p, "campaignId")); Rules.Version(campaign, p);
         EditableMembership(w, campaign);
         var selected = Rules.Strings(p, "contactIds", 200, 120);
-        if (selected.Length == 0) throw new DomainError("Choose at least one contact.");
+        if (replace && !p.TryGetProperty("contactIds", out _)) throw new DomainError("Provide the complete contactIds array.");
+        if (!replace && selected.Length == 0) throw new DomainError("Choose at least one contact.");
         foreach (var id in selected) Rules.Find(w.Contacts, id);
-        if (selected.Any(id => w.Decision(campaign.Id,id) != null))
+        var modified = replace ? selected.Except(campaign.ContactIds).Concat(campaign.ContactIds.Except(selected)) : selected;
+        if (modified.Any(id => w.Decision(campaign.Id,id)?.Choice is "Selected" or "Reserve" or "Declined"))
             throw new DomainError("Use a selection decision to change a previously classified creator.",409);
-        var members = add ? campaign.ContactIds.Concat(selected).Distinct().ToArray() : campaign.ContactIds.Except(selected).ToArray();
+        var members = replace ? selected : add ? campaign.ContactIds.Concat(selected).Distinct().ToArray() : campaign.ContactIds.Except(selected).ToArray();
         ValidateMembers(w, members);
         if (campaign.ContactIds.SequenceEqual(members)) return campaign;
         if (!add)
@@ -205,7 +211,7 @@ public sealed partial class DispatchService
         var members = campaign.ContactIds.Select(id => {
             var contact = Rules.Find(w.Contacts, id); var selected = drafts.Where(d => d.ContactId == id).ToArray();
             var blockers = ContactBlockers(contact).ToList();
-            if (selected.Length == 0) blockers.Add("missing_draft");
+        if (selected.Length == 0) blockers.Add("missing_draft");
             foreach (var draft in selected.Where(d => d.State is not ("Sent" or "Captured" or "Queued" or "Sending")))
             {
                 if (draft.State == "Unknown") { blockers.Add("unknown_submission"); continue; }
