@@ -145,6 +145,11 @@ internal sealed class DispatchDbContext(DbContextOptions<DispatchDbContext> opti
             campaign.ContactIds = byCampaign[campaign.Id].ToArray();
             campaign.Audience = [.. campaign.ContactIds];
         }
+        foreach (var proposal in w.ContactReviewProposals.Where(p => p.Status == "Pending" && p.Restrictive))
+        {
+            var contact = w.Contacts.FirstOrDefault(c => c.Id == proposal.ContactId && c.Email == proposal.Email);
+            if (contact != null) contact.EvidenceHold = true;
+        }
         return w;
     }
 

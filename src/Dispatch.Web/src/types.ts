@@ -14,6 +14,7 @@ export interface Contact extends Entity {
   sources: string[];
   contactBasis: string;
   basisNote: string;
+  evidenceHold: boolean;
   suppressed: boolean;
   addressStatus: "Unverified" | "Verified" | "Invalid";
   submissionPreference: "Unknown" | "OpenToPitches" | "OptInOnly" | "NoPitches";
@@ -328,6 +329,7 @@ export type DialogState =
 export type OpenDialog = (dialog: DialogState) => void;
 
 export const eligible = (c: Contact) =>
+  !c.evidenceHold &&
   !c.suppressed &&
   c.addressStatus !== "Invalid" &&
   c.outreachAuthorization === "Approved" &&

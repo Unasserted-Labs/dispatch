@@ -30,7 +30,7 @@ public sealed partial class DispatchService
         var oldBasis = c.ContactBasis; var oldBasisNote = c.BasisNote;
         if (!created && c.Email != email)
         {
-            if (c.Suppressed) throw new DomainError("Keep the suppressed address on this contact. Add a separate contact for the new address.", 409);
+            if (c.Suppressed || c.EvidenceHold) throw new DomainError("Keep the suppressed address on this contact. Add a separate contact for the new address.", 409);
             if (!a.Owner && (c.OutreachAuthorization != "Unreviewed" || c.ReviewedAt is not null || c.ReviewEvidence.Count > 0))
                 throw new DomainError("An agent cannot replace the address on an owner-reviewed contact. Propose a correction for owner review.", 403);
             c.AddressStatus = "Unverified"; c.OutreachAuthorization = "Unreviewed"; c.ReviewedAt = null; c.ReviewedBy = null;
@@ -85,6 +85,8 @@ public sealed partial class DispatchService
             foreach (var draft in w.Drafts.Where(d => d.ContactId == c.Id)) Rules.Invalidate(w, draft);
         }
         if (before != JsonSerializer.Serialize(c, DispatchStore.Json)) c.Version++;
+        foreach (var pending in w.ContactReviewProposals.Where(p => p.ContactId == c.Id && p.Status == "Pending" && p.Email != c.Email))
+            pending.Status = "Superseded";
     }
 
     private static Contact ContactPolicy(Workspace w, JsonElement p, Access a)
@@ -127,10 +129,21 @@ public sealed partial class DispatchService
             Evidence = Evidence(p, "evidence"), Summary = Rules.Text(p, "summary", 6000), ProposedBy = a.Actor
         };
         if (proposal.Evidence.Count == 0 && proposal.Summary.Length == 0) throw new DomainError("Provide evidence or a factual research summary for the owner to review.");
-        var prior = w.ContactReviewProposals.LastOrDefault(x => x.ContactId == c.Id && x.ContactVersion == c.Version && x.ProposedBy == a.Actor &&
+        var prior = w.ContactReviewProposals.LastOrDefault(x => x.ContactId == c.Id &&
             x.Status == "Pending" && x.Email == proposal.Email && x.AddressStatus == proposal.AddressStatus && x.SubmissionPreference == proposal.SubmissionPreference &&
             x.SubmissionRestrictions == proposal.SubmissionRestrictions && x.Summary == proposal.Summary && x.Evidence.SequenceEqual(proposal.Evidence));
         if (prior is not null) return prior;
+        var pending = w.ContactReviewProposals.Where(x => x.ContactId == c.Id && x.Status == "Pending").ToArray();
+        if (pending.Any(x => x.Restrictive && (x.AddressStatus != proposal.AddressStatus ||
+            x.SubmissionPreference != proposal.SubmissionPreference || x.SubmissionRestrictions != proposal.SubmissionRestrictions)))
+            throw new DomainError("Resolve the conflicting restriction in contact review before replacing this evidence.", 409);
+        foreach (var old in pending) { old.Status = "Superseded"; old.Version++; }
+        if (proposal.Restrictive)
+        {
+            c.EvidenceHold = true;
+            c.PolicyVersion++;
+            foreach (var draft in w.Drafts.Where(x => x.ContactId == c.Id)) Rules.Invalidate(w, draft);
+        }
         w.ContactReviewProposals.Add(proposal); return proposal;
     }
 
@@ -140,8 +153,15 @@ public sealed partial class DispatchService
         var before = JsonSerializer.Serialize(c, DispatchStore.Json); var policyBefore = Rules.PolicyFingerprint(c);
         var proposalId = Rules.Text(p, "proposalId");
         var proposal = proposalId.Length == 0 ? null : Rules.Find(w.ContactReviewProposals, proposalId);
-        if (proposal is not null && (proposal.ContactId != c.Id || proposal.Email != c.Email || proposal.ContactVersion != c.Version || proposal.Status != "Pending"))
+        if (proposal is not null && (proposal.ContactId != c.Id || proposal.Email != c.Email || proposal.Status != "Pending"))
             throw new DomainError("This proposal was researched against an older contact version or was already reviewed. Inspect the current facts and request a fresh proposal or review manually.", 409);
+        if (c.EvidenceHold && proposal == null)
+            throw new DomainError("Inspect the conflicting proposal before reviewing this address.", 409);
+        if (proposal?.Restrictive == true && !Rules.Flag(p, "rejectProposal") &&
+            (proposal.SubmissionPreference != Rules.Text(p,"submissionPreference",80,c.SubmissionPreference) ||
+             proposal.SubmissionRestrictions != Rules.Text(p,"submissionRestrictions",3000,c.SubmissionRestrictions) ||
+             proposal.AddressStatus == "Invalid" && Rules.Text(p,"addressStatus",80,c.AddressStatus) != "Invalid"))
+            throw new DomainError("Apply the proposed restriction or explicitly reject the proposal.", 409);
         c.AddressStatus = Choice(p, "addressStatus", AddressStatuses, c.AddressStatus);
         c.SubmissionPreference = Choice(p, "submissionPreference", SubmissionPreferences, c.SubmissionPreference);
         c.OutreachAuthorization = Choice(p, "outreachAuthorization", OutreachAuthorizations, c.OutreachAuthorization);
@@ -166,6 +186,9 @@ public sealed partial class DispatchService
             proposal.Status = Rules.Flag(p, "rejectProposal") ? "Rejected" : "Accepted";
             proposal.Version++; proposal.ReviewedBy = a.Actor; proposal.ReviewedAt = DateTimeOffset.UtcNow;
         }
+        foreach (var old in w.ContactReviewProposals.Where(x => x.ContactId == c.Id && x.Status == "Pending"))
+            old.Status = "Superseded";
+        c.EvidenceHold = false;
         RecordReview(w, c, a); return c;
     }
 

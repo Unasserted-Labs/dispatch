@@ -102,8 +102,11 @@ def feature_checks(app):
     app.action(w, "propose_contact_review", {"contactId": alice["id"], "version": alice["version"], "outreachAuthorization": "Approved", "summary": "Forbidden"}, expected=403, token=token)
     alice = app.action(w, "upsert_contact", {"id": alice["id"], "version": alice["version"], "email": alice["email"], "tags": ["creator", "priority"], "outreachAuthorization": "Approved", "addressStatus": "Verified", "reviewEvidence": evidence}, token=token)
     require(alice["outreachAuthorization"] == "Unreviewed" and alice["reviewEvidence"] == [], "Imported policy-shaped fields must be ignored")
-    app.action(w, "review_contact", {"id": alice["id"], "version": alice["version"], "proposalId": proposal["id"], "outreachAuthorization": "Approved", "reviewNote": "A newer profile exists."}, expected=409)
+    require(current(app, w, "contactReviewProposals", proposal["id"])["status"] == "Pending", "A tag must preserve evidence")
+    original = proposal
     proposal = app.action(w, "propose_contact_review", {"contactId": alice["id"], "version": alice["version"], "addressStatus": "Verified", "submissionPreference": "Unknown", "evidence": evidence, "summary": "Current address evidence."}, token=token)
+    require(current(app, w, "contactReviewProposals", original["id"])["status"] == "Superseded", "Retain previous evidence as history")
+    app.action(w, "review_contact", {"id": alice["id"], "version": alice["version"], "proposalId": original["id"]}, expected=409)
     alice = app.action(w, "review_contact", {"id": alice["id"], "version": alice["version"], "proposalId": proposal["id"], "addressStatus": "Verified", "submissionPreference": "Unknown", "outreachAuthorization": "Approved", "reviewEvidence": evidence, "reviewNote": "Owner authorizes a relevant professional invitation; no opt-in is inferred."})
     require(alice["contactBasis"] == "Unknown" and alice["outreachAuthorization"] == "Approved", "Owner authorization must remain distinct from a factual opt-in claim")
     campaign = app.action(w, "create_campaign", {"name": "Editable candidates", "contactIds": [alice["id"], bob["id"]]}, token=token)

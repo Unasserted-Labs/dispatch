@@ -30,6 +30,8 @@ public abstract class Record
 }
 public sealed class Contact : Record
 {
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+    public bool EvidenceHold { get; set; }
     public string Name { get; set; } = "";
     public string Email { get; set; } = "";
     public string Language { get; set; } = "en";
@@ -57,6 +59,8 @@ public sealed record ReviewEvidence(string Url, string Note);
 public sealed record ContactReviewDecision(string ContactId, string Actor, DateTimeOffset At, JsonElement Decision);
 public sealed class ContactReviewProposal : Record
 {
+    public bool Restrictive => AddressStatus == "Invalid" || SubmissionPreference is "NoPitches" or "OptInOnly" ||
+        SubmissionRestrictions.Length > 0;
     public string ContactId { get; set; } = "";
     public int ContactVersion { get; set; }
     public string Email { get; set; } = "";

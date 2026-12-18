@@ -165,6 +165,7 @@ public sealed partial class DispatchService
     private static string[] ContactBlockers(Contact c)
     {
         var result = new List<string>();
+        if (c.EvidenceHold) result.Add("conflicting_evidence");
         if (c.Suppressed) result.Add("suppressed");
         if (c.AddressStatus == "Invalid") result.Add("invalid_address");
         if (c.OutreachAuthorization == "Unreviewed") result.Add("owner_review_required");
@@ -174,6 +175,7 @@ public sealed partial class DispatchService
         return result.ToArray();
     }
     private static string BlockerStep(string code) => code switch {
+        "conflicting_evidence" => "Resolve contradictory evidence before outreach.",
         "suppressed" => "Respect suppression; only the owner can review whether it should be lifted.",
         "invalid_address" => "Correct and review the recipient address.",
         "owner_review_required" => "Review the contact evidence and make an explicit owner outreach decision.",

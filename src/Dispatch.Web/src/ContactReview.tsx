@@ -33,8 +33,7 @@ export function latestProposal(
       (p) =>
         p.contactId === contact.id &&
         p.status === "Pending" &&
-        p.email === contact.email &&
-        p.contactVersion === contact.version,
+        p.email === contact.email,
     )
     .at(-1);
 }
