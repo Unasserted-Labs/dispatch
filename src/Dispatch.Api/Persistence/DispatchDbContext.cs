@@ -85,6 +85,9 @@ internal sealed class DispatchDbContext(DbContextOptions<DispatchDbContext> opti
         Link<CampaignRecipient, Contact>("ContactId");
         Link<Campaign, CampaignFolder>("FolderId");
         Link<CampaignFolder, CampaignFolder>("ParentId");
+        Link<SelectionDecision, Campaign>("CampaignId");
+        Link<SelectionDecision, Contact>("ContactId");
+        model.Entity<SelectionDecision>().HasIndex("WorkspaceId", "CampaignId", "ContactId", "RowId");
         Link<ReleaseReceipt, Campaign>("CampaignId");
         Link<MailPolicy, Campaign>("CampaignId");
         Link<Conversation, Contact>("ContactId");

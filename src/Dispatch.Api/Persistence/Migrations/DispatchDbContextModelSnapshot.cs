@@ -121,6 +121,9 @@ namespace Dispatch.Persistence.Migrations
                     b.Property<DateTimeOffset?>("ReleasedAt")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("SelectionGrantId")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("State")
                         .IsRequired()
                         .HasColumnType("TEXT");
@@ -1663,6 +1666,67 @@ namespace Dispatch.Persistence.Migrations
                     b.ToTable("SavedFilters", (string)null);
                 });
 
+            modelBuilder.Entity("Dispatch.Domain.SelectionDecision", b =>
+                {
+                    b.Property<long>("RowId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Actor")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("At")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("CampaignId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Choice")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ContactId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.PrimitiveCollection<string>("Evidence")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("GrantId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Id")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("WorkspaceId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("RowId");
+
+                    b.HasAlternateKey("WorkspaceId", "Id");
+
+                    b.HasIndex("WorkspaceId", "ContactId");
+
+                    b.HasIndex("WorkspaceId", "RowId");
+
+                    b.HasIndex("WorkspaceId", "CampaignId", "ContactId", "RowId");
+
+                    b.ToTable("SelectionHistory", (string)null);
+                });
+
             modelBuilder.Entity("Dispatch.Domain.Workspace", b =>
                 {
                     b.Property<string>("Id")
@@ -2182,6 +2246,29 @@ namespace Dispatch.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Dispatch.Domain.SelectionDecision", b =>
+                {
+                    b.HasOne("Dispatch.Domain.Workspace", null)
+                        .WithMany("SelectionHistory")
+                        .HasForeignKey("WorkspaceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Dispatch.Domain.Campaign", null)
+                        .WithMany()
+                        .HasForeignKey("WorkspaceId", "CampaignId")
+                        .HasPrincipalKey("WorkspaceId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Dispatch.Domain.Contact", null)
+                        .WithMany()
+                        .HasForeignKey("WorkspaceId", "ContactId")
+                        .HasPrincipalKey("WorkspaceId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Dispatch.Persistence.CampaignRecipient", b =>
                 {
                     b.HasOne("Dispatch.Domain.Campaign", null)
@@ -2254,6 +2341,8 @@ namespace Dispatch.Persistence.Migrations
                     b.Navigation("ReplyJobs");
 
                     b.Navigation("SavedFilters");
+
+                    b.Navigation("SelectionHistory");
 
                     b.Navigation("Threads");
                 });

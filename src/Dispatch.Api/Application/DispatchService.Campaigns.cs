@@ -57,6 +57,8 @@ public sealed partial class DispatchService
         var selected = Rules.Strings(p, "contactIds", 200, 120);
         if (selected.Length == 0) throw new DomainError("Choose at least one contact.");
         foreach (var id in selected) Rules.Find(w.Contacts, id);
+        if (selected.Any(id => w.Decision(campaign.Id,id) != null))
+            throw new DomainError("Use a selection decision to change a previously classified creator.",409);
         var members = add ? campaign.ContactIds.Concat(selected).Distinct().ToArray() : campaign.ContactIds.Except(selected).ToArray();
         ValidateMembers(w, members);
         if (campaign.ContactIds.SequenceEqual(members)) return campaign;
@@ -111,6 +113,8 @@ public sealed partial class DispatchService
         foreach (var item in items.EnumerateArray())
         {
             var contact = Rules.Find(w.Contacts, Rules.Required(item, "contactId"));
+            if (contact.Email.Length == 0 || w.Decision(campaign.Id,contact.Id)?.Choice is "Reserve" or "Declined")
+                throw new DomainError("Choose an active email candidate before attaching a draft.",409);
             var id = Rules.Text(item, "id"); Draft? draft;
             if (id.Length > 0)
             {

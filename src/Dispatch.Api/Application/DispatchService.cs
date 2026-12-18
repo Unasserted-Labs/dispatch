@@ -9,7 +9,7 @@ namespace Dispatch.Application;
 public sealed partial class DispatchService(DispatchStore store, MailSettings mail, Microsoft.AspNetCore.DataProtection.IDataProtectionProvider keyProtection)
 {
     private static readonly HashSet<string> Reads = ["list_contacts", "search_contacts", ..OutreachReads, "inventory_summary", "review_inbox", "list_filters", "list_folders", "list_campaigns", "list_threads", "get_context", "get_contact_context", "get_thread_messages", "list_drafts", "campaign_preview", "campaign_status", "get_campaign_status"];
-    private static readonly HashSet<string> AgentWrites = ["upsert_contact", "upsert_contacts", ..OutreachWrites, "save_contact_route", "save_filter", "create_campaign", "save_campaign", "prepare_campaign", "add_campaign_contacts", "remove_campaign_contacts", "upsert_campaign_drafts", "propose_contact_review", "save_draft", "create_drafts", "save_folder", "move_campaign"];
+    private static readonly HashSet<string> AgentWrites = ["upsert_contact", "upsert_contacts", ..OutreachWrites, "select_creators", "save_contact_route", "save_filter", "create_campaign", "save_campaign", "prepare_campaign", "add_campaign_contacts", "remove_campaign_contacts", "upsert_campaign_drafts", "propose_contact_review", "save_draft", "create_drafts", "save_folder", "move_campaign"];
     public static object Catalog => new {
         outreach = Dispatch.Integrations.OutreachTools.Examples, reads = Reads.Order().ToArray(), preparation = AgentWrites.Order().ToArray(),
         policy = "Agent connections are workspace-scoped. They cannot approve, send, release campaigns, change contact permission, access credentials, or enable a live provider. Imported research is a summary with source pointers, not a research corpus."
@@ -56,6 +56,8 @@ public sealed partial class DispatchService(DispatchStore store, MailSettings ma
     private object Mutate(Workspace w, string op, JsonElement p, Access a)
     {
         object result = op switch {
+            "delegate_selection" => DelegateSelection(w, p, a),
+            "select_creators" => SelectCreators(w, p, a),
             "save_contact_route" => SaveRoute(w, p, a),
             "upsert_contact" => UpsertContact(w, p, a),
             "upsert_contacts" => Batch(p, item => UpsertContact(w, item, a)),

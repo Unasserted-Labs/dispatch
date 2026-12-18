@@ -9,7 +9,8 @@ def ref(item):
 
 def exercise(app):
     w = app.request("POST", "/api/workspaces", {"name": "Studio"})[1]["id"]
-    token = app.request("POST", "/api/connections", {"workspaceId": w, "name": "Scout", "canWrite": True})[1]["token"]
+    grant = app.request("POST", "/api/connections", {"workspaceId": w, "name": "Scout", "canWrite": True})[1]
+    token = grant["token"]
 
     def op(name, data=None, status=200, owner=False):
         return app.action(w, name, data, status, None if owner else token)
@@ -47,6 +48,21 @@ def exercise(app):
     require(op("save_contact_route", method) == route, "Duplicate route")
     require(op("get_creator_context", {"contactId": manual[0]["id"]})["routes"] == [route], "Route missing")
     op("save_draft", {"contactId": manual[0]["id"], "subject": "test", "body": "test"}, 400)
+    audience = op("create_campaign", {"name": "Audience"})
+    target = {"campaignId": audience["id"]}
+    picks = [{"contactId": item["id"], "choice": "Selected", "reason": "Covers games",
+              "evidence": ["https://example.invalid/sample"]} for item in manual]
+    op("select_creators", {**target, "version": 1, "items": picks}, 403)
+    delegation = {**target, "version": 1, "grantId": grant["id"]}
+    op("delegate_selection", delegation, 403)
+    enabled = op("delegate_selection", delegation, owner=True)
+    selected = op("select_creators", {**target, "version": enabled["version"], "items": picks})
+    op("select_creators", {**scope, "version": 1, "items": picks}, 403)
+    changed = op("select_creators", {**target, "version": selected["version"],
+                  "items": [{**picks[1], "choice": "Reserve"}]})
+    require(changed["members"] == 1 and len(state()["selectionHistory"]) == 3, "Reserve history")
+    require(state()["contacts"][1]["outreachAuthorization"] == "Unreviewed", "Selection authorized contact")
+    op("add_campaign_contacts", {**target, "version": changed["version"], "contactIds": [manual[1]["id"]]}, 409)
 
 if __name__ == "__main__":
     with TemporaryDirectory() as directory:

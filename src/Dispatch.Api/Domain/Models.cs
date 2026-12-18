@@ -181,7 +181,7 @@ public sealed class ReplyJob : Record
 }
 public sealed record AuditEntry(DateTimeOffset At, string Actor, string Action, string EntityId);
 public sealed record WorkspaceHeader(string Id, string Name, long Revision);
-public sealed record Access(string Actor, string? WorkspaceId, bool Owner, bool CanWrite);
+public sealed record Access(string Actor, string? WorkspaceId, bool Owner, bool CanWrite, string? GrantId = null);
 public sealed record Grant(string Id, string Name, string WorkspaceId, string TokenHash, bool CanWrite, bool Revoked);
 public sealed record AppSettings(string AiProvider = "Demo", string Model = "", string MailboxWorkspace = "");
 public sealed class DomainError(string message, int status = 400) : Exception(message)
