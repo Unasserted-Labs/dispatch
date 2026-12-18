@@ -77,6 +77,10 @@ def exercise(app):
     require(result == op("apply_merge", apply, owner=True) and result["members"] == 2, "Merge replay")
     require(result["instructions"] == "Keep notes" and result["contactIds"] == plan["contactIds"], "Merge mismatch")
     require(len(op("list_campaigns")) == 2 and len(op("list_campaigns", {"includeArchived": True})) == 3, "Archive")
+    summary = op("campaign_decisions", {**target, "includeRows": True})
+    require(summary["selected"] == summary["reserves"] == summary["holds"] == 1, "Wrong decisions")
+    require(summary["rows"][0]["changes"]["submissionPreference"]["proposed"] == "NoPitches", "Missing diff")
+    require(summary["permitted"]["select"] and not summary["evidence"], "Wrong capability")
 
 if __name__ == "__main__":
     with TemporaryDirectory() as directory:

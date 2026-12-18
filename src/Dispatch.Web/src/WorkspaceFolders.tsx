@@ -39,6 +39,10 @@ export function WorkspaceFolders({ newCampaign }: { newCampaign: () => void }) {
     selectFolder,
     busy,
   } = useApp();
+  const activeCampaigns = workspace.campaigns.filter(
+    (c) => c.state !== "Archived",
+  );
+  const archived = workspace.campaigns.filter((c) => c.state === "Archived");
   const [query, setQuery] = useState("");
   const [collapsed, setCollapsed] = useState<Set<string>>(() => {
     try {
@@ -79,7 +83,7 @@ export function WorkspaceFolders({ newCampaign }: { newCampaign: () => void }) {
   folders
     .filter((folder) => matches(folder.name))
     .forEach((folder) => showAncestors(folder.id));
-  workspace.campaigns
+  activeCampaigns
     .filter((campaign) => matches(campaign.name))
     .forEach((campaign) => showAncestors(campaign.folderId || null));
   const openMenu = (
@@ -143,7 +147,7 @@ export function WorkspaceFolders({ newCampaign }: { newCampaign: () => void }) {
       (candidate) =>
         candidate.parentId === folder.id && visibleFolders.has(candidate.id),
     );
-    const campaigns = workspace.campaigns.filter(
+    const campaigns = activeCampaigns.filter(
       (campaign) => campaign.folderId === folder.id,
     );
     const expanded = !!query || !collapsed.has(folder.id),
@@ -229,7 +233,7 @@ export function WorkspaceFolders({ newCampaign }: { newCampaign: () => void }) {
           </button>
         </span>
       </div>
-      {(folders.length > 0 || workspace.campaigns.length > 5) && (
+      {(folders.length > 0 || activeCampaigns.length > 5) && (
         <label className="conversation-search">
           <Search size={14} />
           <input
@@ -247,20 +251,34 @@ export function WorkspaceFolders({ newCampaign }: { newCampaign: () => void }) {
         >
           <FolderOpen size={15} />
           <span>All campaigns</span>
-          <span className="count-pill">{workspace.campaigns.length}</span>
+          <span className="count-pill">{activeCampaigns.length}</span>
         </button>
         {folders
           .filter((folder) => !folder.parentId || !byId.has(folder.parentId))
           .map((folder) => renderFolder(folder))}
-        {workspace.campaigns
+        {activeCampaigns
           .filter(
             (campaign) => !campaign.folderId || !byId.has(campaign.folderId),
           )
           .map((campaign) => renderCampaign(campaign, 0))}
-        {!workspace.campaigns.length && !folders.length && (
+        {!activeCampaigns.length && !folders.length && (
           <p className="conversation-list-empty">
             Campaigns and folders will appear here.
           </p>
+        )}
+        {archived.length > 0 && (
+          <details>
+            <summary>Archived ({archived.length})</summary>
+            {archived.map((c) => (
+              <button
+                className="conversation-link"
+                key={c.id}
+                onClick={() => selectCampaign(c.id)}
+              >
+                {c.name}
+              </button>
+            ))}
+          </details>
         )}
       </nav>
       {menu && (

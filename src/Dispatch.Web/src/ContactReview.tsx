@@ -140,7 +140,24 @@ export function ContactEvidence({
               "The agent prepared these findings for your review."}
           </p>
           <div className="tag-list">
+            {contact.evidenceHold && (
+              <strong>Outreach paused pending review</strong>
+            )}
+            {contact.addressStatus !== proposal.addressStatus && (
+              <span>{addressLabels[contact.addressStatus]} → </span>
+            )}
             <Badge>{addressLabels[proposal.addressStatus]}</Badge>
+            {contact.submissionPreference !== proposal.submissionPreference && (
+              <span>{preferenceLabels[contact.submissionPreference]} → </span>
+            )}
+            {contact.submissionRestrictions !==
+              proposal.submissionRestrictions && (
+              <p>
+                Restrictions changed from{" "}
+                {contact.submissionRestrictions || "none"} to{" "}
+                {proposal.submissionRestrictions || "none"}
+              </p>
+            )}
             <Badge>{preferenceLabels[proposal.submissionPreference]}</Badge>
           </div>
           <small>
@@ -687,6 +704,26 @@ export function InlineContactReview({
   return (
     <div className="inline-contact-review">
       <ContactEvidence contact={contact} proposal={proposal} showHistory />
+      {proposal && !changedElsewhere && (
+        <Button
+          disabled={busy}
+          onClick={async () => {
+            const result = await mutate<Contact>(
+              "review_contact",
+              {
+                id: contact.id,
+                version: contact.version,
+                proposalId: proposal.id,
+                rejectProposal: true,
+              },
+              "Proposal rejected. Prior decision retained.",
+            );
+            if (result) setDecision(reviewDecision(result));
+          }}
+        >
+          Reject proposal and keep prior decision
+        </Button>
+      )}
       {changedElsewhere && (
         <div className="inline-note changed-since-opened" role="status">
           <strong>This contact changed since you opened the review.</strong>

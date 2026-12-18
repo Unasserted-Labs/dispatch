@@ -40,7 +40,7 @@ export interface ContactReviewProposal extends Entity {
   evidence: EvidenceReference[];
   summary: string;
   submissionRestrictions: string;
-  status: "Pending" | "Accepted" | "Rejected";
+  status: "Pending" | "Accepted" | "Rejected" | "Superseded";
   proposedBy: string;
   proposedAt: string;
   reviewedBy: string | null;
@@ -125,6 +125,7 @@ export interface Attribution extends Entity {
   wishlists: number;
 }
 export interface Campaign extends Entity {
+  selectionGrantId?: string | null;
   productId?: string | null;
   name: string;
   instructions: string;
@@ -209,6 +210,23 @@ export interface ReplyJob extends Entity {
   detail: string;
 }
 export interface Workspace {
+  selectionHistory: {
+    campaignId: string;
+    contactId: string;
+    choice: string;
+    actor: string;
+    reason: string;
+    evidence: string[];
+    at: string;
+  }[];
+  contactRoutes: {
+    contactId: string;
+    destination: string;
+    kind: string;
+    source: string;
+    status: string;
+    notes: string;
+  }[];
   mailPolicies: import("./Release").Policy[];
   id: string;
   name: string;

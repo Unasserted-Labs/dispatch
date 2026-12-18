@@ -384,8 +384,8 @@ function CampaignDialog({
             </div>
           </details>
           <p className="field-hint">
-            No mailbox or AI account is required to prepare this
-            campaign. Contacts awaiting review remain visible as campaign work.
+            No mailbox or AI account is required to prepare this campaign.
+            Contacts awaiting review remain visible as campaign work.
           </p>
         </div>
         <Footer onClose={onClose} busy={busy} label="Create campaign" />
@@ -409,7 +409,9 @@ function AddToCampaignDialog({
     navigate,
     selectedFolderId,
   } = useApp();
-  const campaigns = workspace.campaigns.filter((c) => c.state !== "Released");
+  const campaigns = workspace.campaigns.filter(
+    (c) => c.state !== "Released" && c.state !== "Archived",
+  );
   const [target, setTarget] = useState(
     dialog.campaignId || campaigns[0]?.id || "new",
   );

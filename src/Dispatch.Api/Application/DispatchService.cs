@@ -8,7 +8,7 @@ namespace Dispatch.Application;
 /// <summary>UI and agent transports share these commands. Authorization is not delegated to a model.</summary>
 public sealed partial class DispatchService(DispatchStore store, MailSettings mail, Microsoft.AspNetCore.DataProtection.IDataProtectionProvider keyProtection)
 {
-    private static readonly HashSet<string> Reads = ["list_contacts", "search_contacts", ..OutreachReads, "inventory_summary", "review_inbox", "list_filters", "list_folders", "preview_merge", "list_campaigns", "list_threads", "get_context", "get_contact_context", "get_thread_messages", "list_drafts", "campaign_preview", "campaign_status", "get_campaign_status"];
+    private static readonly HashSet<string> Reads = ["list_contacts", "search_contacts", ..OutreachReads, "inventory_summary", "review_inbox", "list_filters", "list_folders", "campaign_decisions", "preview_merge", "list_campaigns", "list_threads", "get_context", "get_contact_context", "get_thread_messages", "list_drafts", "campaign_preview", "campaign_status", "get_campaign_status"];
     private static readonly HashSet<string> AgentWrites = ["upsert_contact", "upsert_contacts", ..OutreachWrites, "select_creators", "save_contact_route", "save_filter", "create_campaign", "save_campaign", "replace_campaign_contacts", "prepare_campaign", "add_campaign_contacts", "remove_campaign_contacts", "upsert_campaign_drafts", "propose_contact_review", "save_draft", "create_drafts", "save_folder", "move_campaign"];
     public static object Catalog => new {
         outreach = Dispatch.Integrations.OutreachTools.Examples, reads = Reads.Order().ToArray(), preparation = AgentWrites.Order().ToArray(),
@@ -20,7 +20,7 @@ public sealed partial class DispatchService(DispatchStore store, MailSettings ma
         if (input.ValueKind != JsonValueKind.Object) throw new DomainError("Input must be a JSON object.");
         if (!access.Owner && workspaceId != access.WorkspaceId) throw new DomainError("This connection does not have access to that workspace.", 403);
         if (operation == "preview_release") { Owner(access); return PreviewRelease(store.Read(workspaceId), input); }
-        if (Reads.Contains(operation)) return Read(store.Read(workspaceId), operation, input);
+        if (Reads.Contains(operation)) return Read(store.Read(workspaceId), operation, input, access);
         if (operation == "snapshot")
         {
             Owner(access); return store.Read(workspaceId);
@@ -31,7 +31,7 @@ public sealed partial class DispatchService(DispatchStore store, MailSettings ma
         return result;
     }
     public static void Owner(Access access) { if (!access.Owner) throw new DomainError("Owner approval is required.", 403); }
-    private object Read(Workspace w, string op, JsonElement p)
+    private object Read(Workspace w, string op, JsonElement p, Access access)
     {
         var contactId = Rules.Text(p, "contactId");
         var offset = Rules.Offset(p);
@@ -40,6 +40,7 @@ public sealed partial class DispatchService(DispatchStore store, MailSettings ma
             "search_contacts" => SearchContacts(w, p),
             "list_filters" => w.SavedFilters.Skip(offset).Take(200).ToArray(),
             "list_folders" => w.Folders.Skip(offset).Take(200).ToArray(),
+            "campaign_decisions" => Decisions(w, p, access),
             "preview_merge" => MergePlan(w, p),
             "list_campaigns" => w.Campaigns.Where(c => c.State != "Archived" || p.TryGetProperty("includeArchived", out var flag) && flag.ValueKind == JsonValueKind.True).Skip(offset).Take(200).ToArray(),
             "list_threads" => w.Threads.Where(t => contactId.Length == 0 || t.ContactId == contactId).OrderByDescending(t => t.UpdatedAt).Skip(offset).Take(100).ToArray(),
