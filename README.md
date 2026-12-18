@@ -1,21 +1,15 @@
 # DISPATCH
 
-DISPATCH is a local correspondence manager for contacts, campaigns, and email threads. People review and release messages; external agents can organize contacts and prepare drafts through MCP. An internal reply worker prepares suggestions when new correspondence arrives.
+DISPATCH is a local creator outreach application. Use Codex or another MCP client to research creators, collect evidence and prepare campaigns in chat. Open the browser UI to inspect contacts, approve a batch, track conversations, reserve game keys and review results. No separate model login is required for MCP.
 
-It runs independently of Research Atlas. An agent such as Codex can use ATLAS for research, bring a compact summary and source links into DISPATCH, and prepare outreach for review.
+**New installations capture mail locally.** A release writes one `.eml` per message. External SMTP and IMAP are off, and the default Demo reply provider uses a local template.
 
-**The default delivery mode saves `.eml` files locally. It sends no external email.** Real SMTP delivery and IMAP monitoring require explicit configuration. The default AI provider is also a local demonstration template, with no model calls.
+**V2 starts fresh.** EF Core initializes `dispatch-v2.db`. There is no import from the prototype database. Create a new workspace and connection. Use a new data directory for isolated rehearsals.
 
-## What DISPATCH includes
-
-- Persistent workspaces, contacts, research summaries, relationship notes, tags, languages, regions, and genres.
-- Reusable tags, combined contact filters, optional saved filters, and explicit campaign membership.
-- Campaign preparation before contact review, existing-draft attachment, an evidence-and-message review queue, and explicit release.
-- Contact-rooted threads, conversation branches, original message history, and bounded agent context.
-- Local mail capture, optional SMTP sending, and optional IMAP monitoring for new messages.
-- Automatic reply preparation with Microsoft Agent Framework, using an explicitly selected ChatGPT connection or OpenAI API key.
-- Workspace-scoped MCP connections with read-only or preparation access.
-- The ATLAS app shell, resizable/collapsible sidebar, campaign folders, theme controls, settings layout, and local reusable components; a compiled local executable option.
+- [Connect an agent and rehearse Degenerate Wizard](docs/agent-workflow.md)
+- [Prepare a creator campaign and measure coverage](docs/outreach.md)
+- [Configure and test a mailbox](docs/mail.md)
+- [Review the architecture and approval boundaries](docs/architecture.md)
 
 ## Run locally
 
@@ -41,13 +35,12 @@ The scripts default `ASPNETCORE_ENVIRONMENT` to `Development` unless it is alrea
 
 ### First walkthrough
 
-1. Keep the default **Capture** delivery mode and **Demo** AI provider.
-2. Add a contact with an example address, such as `creator@example.invalid`, research notes, source links, and reusable tags.
-3. Filter and select contacts, then choose **Add to campaign**. Create a campaign directly; a permanent group is unnecessary.
-4. Prepare personalized drafts immediately, or attach existing drafts. Contact review and a sending provider are not prerequisites for organizing or writing.
-5. Open the campaign's **Review** tab. Review the contact evidence and the message together. Record your outreach decision, then approve the message separately.
-6. Explicitly release selected approved messages. In Capture mode, Delivery entries become **Captured locally**, and `.eml` files appear in `captured-mail` under the data directory.
-7. Use the inbound simulation controls to add an example response. A proposed reply appears inside its conversation for review; Demo replies are clearly marked placeholders.
+1. Keep Capture and Demo selected. Create a workspace and approve a product with its public facts, store URL and supported languages. Leave unconfirmed release dates, assets and promotions out of approved facts.
+2. In Settings, create a workspace preparation connection and copy the generated MCP configuration into your client. Ask it to collect example contacts, source URLs, recent videos and pitch preferences, then prepare a small wave in each creator's language. You can also enter examples manually using `example.invalid` addresses.
+3. In Contacts, check the evidence. Confirm the address, invitation or opt-in, restrictions and your own outreach decision. Open the campaign and review the drafted messages. Preparation requires neither a provider nor an outreach decision.
+4. Set a first-contact footer and a daily limit under Settings. Select **Review batch** in the campaign. Inspect the final bodies, evidence, addresses and held reasons. Deselect any rows you want to skip and approve the remaining selection once. A change to the preview requires a refresh.
+5. Check Delivery and the local `captured-mail` folder. Simulate a response and inspect Inbox. A request for a key or a paid placement needs an owner decision. To test inventory, use only synthetic keys in Capture mode.
+6. Use Analytics to verify coverage and enter campaign-level daily wishlist totals from your store reports. Unverified coverage stays separate.
 
 Campaign membership is explicit and can be edited before release. Changing tags or saved filters never silently expands a campaign. Existing personalized drafts can be attached without generating replacements. Template variables are `{{name}}`, `{{language}}`, and `{{region}}`.
 
@@ -100,7 +93,7 @@ bash scripts/publish-standalone.sh linux-x64
 ./artifacts/linux-x64/Dispatch
 ```
 
-The output includes the .NET runtime and built UI. The executable starts a local server and opens the **system browser**; v0 does not provide a native desktop window. Node.js and the .NET SDK are build requirements, not requirements for running the published executable.
+The output includes the .NET runtime and built UI. The executable starts a local server and opens the **system browser**. Node.js and the .NET SDK are build requirements, not requirements for running the published executable.
 
 For headless startup, pass `--no-browser` to the executable. The source scripts accept `-NoBrowser` in PowerShell and `--no-browser` in Bash:
 
@@ -112,7 +105,7 @@ For headless startup, pass `--no-browser` to the executable. The source scripts 
 bash scripts/run-local.sh --no-browser
 ```
 
-Headless mode only suppresses opening the browser. The worker still runs, and the private owner link remains available for pairing. **Sending, inbox polling, and reply preparation run only while the process is running.** Closing a browser tab leaves the process active; closing the terminal or stopping the executable stops it. V0 does not install an operating-system service.
+Headless mode only suppresses opening the browser. The worker still runs, and the private owner link remains available for pairing. **Sending, inbox polling, and reply preparation run only while the process is running.** Closing a browser tab leaves the process active; closing the terminal or stopping the executable stops it. It runs as a foreground process.
 
 ## Configure AI
 
@@ -124,39 +117,17 @@ Choose a provider and model in Settings. Provider selection is explicit:
 | ChatGPT | Uses the connected account's granted, eligible ChatGPT plan usage. Sign in and load the account's model catalog. |
 | OpenAI | Uses your configured OpenAI API key and separate API billing. |
 
-For API-key use, set `OPENAI_API_KEY` or `OpenAI__ApiKey` in the process environment. During development you can instead set the `OpenAI:ApiKey` user secret on `src/Dispatch.Api/Dispatch.Api.csproj`.
+To use an API key, open **Settings → AI & mailbox**, select **OpenAI API**, enter a model ID and key, then save. To forget the key, switch to Demo, check **Forget OpenAI API key on this device** and save. Alternatively, set `OPENAI_API_KEY` or `OpenAI__ApiKey` in the process environment. During development you can instead set the `OpenAI:ApiKey` user secret on `src/Dispatch.Api/Dispatch.Api.csproj`.
 
-DISPATCH supports **one saved ChatGPT connection in v0**. Authentication alone does not establish plan-usage permission or successful inference. Account eligibility and limits are controlled by OpenAI. DISPATCH does not fall back from a ChatGPT request to API billing. Review usage at [ChatGPT Settings → Usage](https://chatgpt.com/settings/usage).
+DISPATCH supports **one saved ChatGPT connection**. Authentication alone does not establish plan-usage permission or successful inference. Account eligibility and limits are controlled by OpenAI. DISPATCH does not fall back from a ChatGPT request to API billing. Review usage at [ChatGPT Settings → Usage](https://chatgpt.com/settings/usage).
 
 The built-in AI worker prepares replies to incoming messages. It does not research recipients, automatically summarize every relationship, translate the whole inbox, or generate entire campaign strategies. Those workflows can be performed by an external agent using the preparation API.
 
 ## Configure email
 
-Importing contacts, creating campaigns, writing drafts, reviewing evidence, and approving content work immediately without an email provider. Configure sending when you are ready for delivery, and receiving when you want inbox monitoring.
+Open **Settings → AI & mailbox**. Enter sender, login, password, SMTP and IMAP details. **Test connection** checks the form without sending or saving. Choose the receiving workspace and select **Save provider & mailbox**. Changes apply immediately. See the [mail guide](docs/mail.md) for optional host configuration and connection checks. Incoming sync can run with capture enabled. Live SMTP requires healthy Inbox and Sent synchronization for the selected workspace. An interrupted SMTP submission is marked **Unknown** for reconciliation. Check the mailbox before preparing a replacement.
 
-SMTP and IMAP configuration is read at application startup. Settings shows the active mode and status; it does not collect or return mailbox passwords.
-
-| Environment variable | Default | Purpose |
-|---|---|---|
-| `Mail__LiveSendingEnabled` | `false` | Enable actual SMTP submission. |
-| `Mail__ReceiveEnabled` | `false` | Enable monitoring of new IMAP inbox messages. |
-| `Mail__From` | `capture@dispatch.local` | Single sender email address; configure your mailbox address for real mail. |
-| `Mail__SmtpHost` | Empty | SMTP server hostname. |
-| `Mail__SmtpPort` | `465` | Port 465 uses TLS on connect; other ports require STARTTLS. |
-| `Mail__ImapHost` | Empty | IMAP server hostname. |
-| `Mail__ImapPort` | `993` | Port 993 uses TLS on connect; other ports require STARTTLS. |
-| `Mail__Username` | Empty | Shared mailbox login for SMTP and IMAP. |
-| `Mail__Password` | Empty | Mailbox password or provider-supported app password. |
-
-Set the corresponding `.NET` user-secret names with `:` instead of `__` for development, for example `Mail:Password`. Target the API project when using `dotnet user-secrets`. Published executables normally run outside the Development environment; use environment variables for them.
-
-To activate a real mailbox, configure its sender, hosts, ports, and credentials, then explicitly enable the required flags and restart DISPATCH. Receiving and sending are independent: IMAP can be enabled while outgoing mail remains captured. Select the mailbox's destination workspace in Settings. V0 supports one configured mailbox and one destination workspace for incoming mail.
-
-The first successful IMAP connection starts at the current inbox boundary. It monitors **new** mail and does not import historical messages. Unknown senders and ambiguous references are held for review. HTML-only messages, attachments, oversized content, and automated mail have limited handling; inspect those in the original mailbox.
-
-Outgoing approval binds the reviewed content, recipient, schedule, conversation, and transport identity. Changing from Capture to SMTP or changing the sender requires reapproval. A reply invalidates pending outreach for that contact. An SMTP **Submitted** status means the SMTP server accepted the message; it does not prove inbox delivery or that the recipient read it.
-
-If submission is interrupted, delivery can become **Unknown**. Check the original mailbox before preparing a replacement. DISPATCH does not automatically replay an uncertain send.
+Workspace delivery rules include a pause switch, a rolling 24-hour limit for live submissions, a first-contact footer and the incoming reply mode. Choose **Manual or MCP only** to disable automatic drafting, **Prepare drafts for review** for suggestions, or **Answer one exact FAQ automatically** for a single approved answer in a selected campaign. Exact matching is limited to direct replies in verified threads and is tied to the approved product and sender. Model output always requires review.
 
 ## Connect an external agent
 
@@ -181,9 +152,9 @@ See [the agent workflow guide](docs/agent-workflow.md) for client configuration,
 
 ## Storage and configuration
 
-By default, data is stored beneath the current user's .NET local application-data directory at `Unasserted/Dispatch`, for example `%LOCALAPPDATA%\Unasserted\Dispatch` on Windows. Set `Dispatch__DataDirectory` to choose another directory. Only one DISPATCH server process can use a given directory.
+By default, data is stored beneath the current user's .NET local application-data directory at `Unasserted/DispatchV2`, for example `%LOCALAPPDATA%\Unasserted\DispatchV2` on Windows. Set `Dispatch__DataDirectory` to choose another directory. Only one DISPATCH server process can use a given directory.
 
-The directory contains the SQLite database, captured messages, protected ChatGPT credentials and their protection keys, agent-token hashes, and the temporary private launch link. To back up or move an installation, stop DISPATCH and preserve the **whole directory**, including its protection keys. The database and local mail captures contain correspondence; they are not full-disk encrypted by DISPATCH.
+The directory contains the SQLite database, protected game keys, captured messages, protected ChatGPT credentials and their protection keys, agent-token hashes, and the temporary private launch link. To back up or move an installation, stop DISPATCH and preserve the **whole directory**, including its protection keys. The database and local mail captures contain correspondence; they are not full-disk encrypted by DISPATCH.
 
 | Environment variable | Purpose |
 |---|---|
@@ -194,7 +165,7 @@ The directory contains the SQLite database, captured messages, protected ChatGPT
 | `DISPATCH_URL` | Running API address used by the MCP bridge. |
 | `DISPATCH_AGENT_TOKEN` | Scoped connection credential used by the MCP bridge. |
 
-The application deliberately binds to loopback. Remote hosting, tunnels, multi-user accounts, and internet exposure are outside v0.
+The application deliberately binds to loopback. Remote hosting, tunnels, multi-user accounts, and internet exposure are outside this release.
 
 ## Verify changes
 
@@ -206,6 +177,11 @@ npm --prefix src/Dispatch.Web ci --no-audit --no-fund
 npm --prefix src/Dispatch.Web run build
 python3 tests/smoke.py
 python3 tests/campaign-review-smoke.py
+python3 tests/outreach-smoke.py
+python3 tests/inventory-smoke.py
+python3 tests/degenerate-wizard.py
+# Linux with OpenSSL
+python3 tests/mail-loopback.py
 ```
 
 To build the whole solution, install `@microsoft/aspire-cli@17.0.1` as shown above, then run `dotnet build Dispatch.slnx -c Release`. On Windows, `python tests/smoke.py` is equivalent when Python is on PATH. Integration checks use isolated temporary data and local capture; no real mailbox or model account is required. Live SMTP/IMAP and ChatGPT authentication require separate testing with a configured account.
@@ -223,8 +199,4 @@ Build the frontend first using the earlier commands. Linux environments may need
 
 ## Current boundaries
 
-DISPATCH is a single-user local application, with one configured mailbox, one saved ChatGPT connection, and up to 200 explicit recipients per campaign. Saved filters are optional. Legacy group operations remain available to older clients; campaigns do not implement multi-stage sequences or a visual workflow builder.
-
-The application sends plain-text mail. Provider-specific OAuth, Gmail/Graph/Resend adapters, historical inbox import, attachment handling, full delivery/bounce tracking, automatic relationship summaries, translation review, Steam-key inventory, native desktop windows, hosted billing, and automatic message approval are not implemented.
-
-Read [the architecture notes](docs/architecture.md) for module ownership, persistence, delivery states, and context boundaries, [the migration notes](docs/migration-and-campaign-repair.md) for existing workspaces and detached drafts, and [the UI source map](docs/atlas-ui-parity.md) for ATLAS parity.
+One local owner, one configured mailbox, one ChatGPT connection and up to 200 explicit campaign members. The process must stay running to poll mail and deliver queued messages. The included mail adapter uses password authentication over TLS and sends plain text. Use the original mailbox for attachments, detailed bounce inspection and uncertain delivery. The external agent handles research and translation. Steamworks attribution is entered manually. There is no direct key generation or automatic creator verification.

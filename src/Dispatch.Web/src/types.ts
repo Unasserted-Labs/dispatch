@@ -89,18 +89,44 @@ export interface CampaignStatus {
   nextSteps: string[];
   canEditMembership: boolean;
 }
-export interface ContactGroup extends Entity {
+export interface Product extends Entity {
   name: string;
-  region: string;
+  storeUrl: string;
+  languages: string[];
+  facts: string;
+  assets: string[];
+  approved: boolean;
+}
+export interface CreatorChannel extends Entity {
+  contactId: string;
+  platform: string;
+  url: string;
   language: string;
-  tags: string[];
-  genres: string[];
-  contactIds: string[];
+}
+export interface ContentSample extends Entity {
+  channelId: string;
+  url: string;
+  title: string;
+  views: number;
+  publishedAt: string;
+}
+export interface Coverage extends Entity {
+  campaignId: string;
+  contactId: string;
+  title: string;
+  url: string;
+  views: number;
+  verified: boolean;
+}
+export interface Attribution extends Entity {
+  campaignId: string;
+  day: string;
+  wishlists: number;
 }
 export interface Campaign extends Entity {
+  productId?: string | null;
   name: string;
   instructions: string;
-  groupId: string;
   contactIds: string[];
   folderId?: string | null;
   subjectTemplate: string;
@@ -116,6 +142,8 @@ export interface Conversation extends Entity {
   updatedAt: string;
 }
 export interface Letter extends Entity {
+  intent: string;
+  needsDecision: boolean;
   threadId: string;
   direction: string;
   subject: string;
@@ -129,6 +157,12 @@ export interface Letter extends Entity {
   simulated: boolean;
 }
 export interface Draft extends Entity {
+  reservationId?: string | null;
+  productId?: string | null;
+  productVersion?: number | null;
+  contentId?: string | null;
+  locale: string;
+  summary: string;
   threadId: string;
   contactId: string;
   campaignId: string | null;
@@ -153,6 +187,7 @@ export interface Delivery extends Entity {
   detail: string;
 }
 export interface InboxItem extends Entity {
+  direction: "Inbound" | "Outbound";
   externalId: string;
   messageId: string;
   from: string;
@@ -173,17 +208,20 @@ export interface ReplyJob extends Entity {
   detail: string;
 }
 export interface Workspace {
-  schemaVersion: number;
+  mailPolicies: import("./Release").Policy[];
   id: string;
   name: string;
   instructions: string;
   revision: number;
   contacts: Contact[];
-  groups: ContactGroup[];
   contactReviewProposals: ContactReviewProposal[];
   savedFilters: SavedFilter[];
   folders: CampaignFolder[];
-  migrationNotices: string[];
+  products: Product[];
+  creatorChannels: CreatorChannel[];
+  contentSamples: ContentSample[];
+  coverage: Coverage[];
+  attributionImports: Attribution[];
   campaigns: Campaign[];
   threads: Conversation[];
   messages: Letter[];
@@ -211,6 +249,27 @@ export interface Settings {
     model: string;
     mailboxWorkspace: string;
   };
+  revision: string;
+  passwordConfigured: boolean;
+  localMail: boolean;
+  localKey: boolean;
+  mailbox: {
+    from: string;
+    displayName: string;
+    username: string;
+    smtpHost: string;
+    smtpPort: number;
+    imapHost: string;
+    imapPort: number;
+    sentFolder: string;
+    implicitTls: boolean;
+    appendSent: boolean;
+    pollSeconds: number;
+    historyCount: number;
+    replayLimit: number;
+    receiveEnabled: boolean;
+    liveSending: boolean;
+  };
   mail: {
     mode: string;
     from: string;
@@ -233,14 +292,14 @@ export interface Settings {
 export type Page =
   | "Inbox"
   | "Approvals"
+  | "Products"
+  | "Analytics"
   | "Contacts"
-  | "Groups"
   | "Campaigns"
   | "Outbox"
   | "Settings";
 export type DialogState =
   | { kind: "contact"; contact?: Contact }
-  | { kind: "group"; group?: ContactGroup }
   | { kind: "campaign"; contactIds?: string[]; draftIds?: string[] }
   | { kind: "reviewContacts"; contactIds: string[] }
   | {
@@ -346,16 +405,6 @@ export const filterMatches = (c: Contact, f: ContactFilterCriteria) => {
     (!f.contactIds?.length || f.contactIds.includes(c.id))
   );
 };
-export const matches = (c: Contact, g: ContactGroup) =>
-  (!g.contactIds.length || g.contactIds.includes(c.id)) &&
-  (!g.region || g.region.toLowerCase() === c.region.toLowerCase()) &&
-  (!g.language || g.language.toLowerCase() === c.language.toLowerCase()) &&
-  g.tags.every((t) =>
-    c.tags.some((x) => x.toLowerCase() === t.toLowerCase()),
-  ) &&
-  g.genres.every((t) =>
-    c.genres.some((x) => x.toLowerCase() === t.toLowerCase()),
-  );
 export const splitList = (value: string) => [
   ...new Set(
     value

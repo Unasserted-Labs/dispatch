@@ -6,12 +6,12 @@ using Dispatch.Mail;
 namespace Dispatch.Application;
 
 /// <summary>UI and agent transports share these commands. Authorization is not delegated to a model.</summary>
-public sealed partial class DispatchService(DispatchStore store, MailSettings mail)
+public sealed partial class DispatchService(DispatchStore store, MailSettings mail, Microsoft.AspNetCore.DataProtection.IDataProtectionProvider keyProtection)
 {
-    private static readonly HashSet<string> Reads = ["list_contacts", "search_contacts", "list_groups", "list_filters", "list_folders", "list_campaigns", "list_threads", "get_context", "get_contact_context", "get_thread_messages", "list_drafts", "campaign_preview", "campaign_status", "get_campaign_status"];
-    private static readonly HashSet<string> AgentWrites = ["upsert_contact", "upsert_contacts", "save_group", "save_filter", "create_campaign", "save_campaign", "prepare_campaign", "add_campaign_contacts", "remove_campaign_contacts", "upsert_campaign_drafts", "propose_contact_review", "save_draft", "create_drafts", "save_folder", "move_campaign"];
+    private static readonly HashSet<string> Reads = ["list_contacts", "search_contacts", ..OutreachReads, "inventory_summary", "review_inbox", "list_filters", "list_folders", "list_campaigns", "list_threads", "get_context", "get_contact_context", "get_thread_messages", "list_drafts", "campaign_preview", "campaign_status", "get_campaign_status"];
+    private static readonly HashSet<string> AgentWrites = ["upsert_contact", "upsert_contacts", ..OutreachWrites, "save_filter", "create_campaign", "save_campaign", "prepare_campaign", "add_campaign_contacts", "remove_campaign_contacts", "upsert_campaign_drafts", "propose_contact_review", "save_draft", "create_drafts", "save_folder", "move_campaign"];
     public static object Catalog => new {
-        reads = Reads.Order().ToArray(), preparation = AgentWrites.Order().ToArray(),
+        outreach = Dispatch.Integrations.OutreachTools.Examples, reads = Reads.Order().ToArray(), preparation = AgentWrites.Order().ToArray(),
         policy = "Agent connections are workspace-scoped. They cannot approve, send, release campaigns, change contact permission, access credentials, or enable a live provider. Imported research is a summary with source pointers, not a research corpus."
     };
 
@@ -19,13 +19,11 @@ public sealed partial class DispatchService(DispatchStore store, MailSettings ma
     {
         if (input.ValueKind != JsonValueKind.Object) throw new DomainError("Input must be a JSON object.");
         if (!access.Owner && workspaceId != access.WorkspaceId) throw new DomainError("This connection does not have access to that workspace.", 403);
-        var state = store.Read(workspaceId);
-        if (WorkspaceMigrations.NeedsApprovalUpgrade(state))
-            state = store.Update(workspaceId, w => { WorkspaceMigrations.UpgradeApprovals(w, mail.Identity); return w; });
-        if (Reads.Contains(operation)) return Read(state, operation, input);
+        if (operation == "preview_release") { Owner(access); return PreviewRelease(store.Read(workspaceId), input); }
+        if (Reads.Contains(operation)) return Read(store.Read(workspaceId), operation, input);
         if (operation == "snapshot")
         {
-            Owner(access); return state;
+            Owner(access); return store.Read(workspaceId);
         }
         if (!access.Owner && (!access.CanWrite || !AgentWrites.Contains(operation))) throw new DomainError("This operation requires the owner in the DISPATCH UI.", 403);
         var result = store.Update(workspaceId, w => Mutate(w, operation, input, access));
@@ -40,7 +38,6 @@ public sealed partial class DispatchService(DispatchStore store, MailSettings ma
         return op switch {
             "list_contacts" => w.Contacts.Where(c => contactId.Length == 0 || c.Id == contactId).Skip(offset).Take(200).ToArray(),
             "search_contacts" => SearchContacts(w, p),
-            "list_groups" => w.Groups.Skip(offset).Take(200).ToArray(),
             "list_filters" => w.SavedFilters.Skip(offset).Take(200).ToArray(),
             "list_folders" => w.Folders.Skip(offset).Take(200).ToArray(),
             "list_campaigns" => w.Campaigns.Skip(offset).Take(200).ToArray(),
@@ -51,7 +48,9 @@ public sealed partial class DispatchService(DispatchStore store, MailSettings ma
             "get_thread_messages" => Messages(w, Rules.Required(p, "threadId"), offset),
             "campaign_preview" => Preview(w, Rules.Find(w.Campaigns, Rules.Required(p, "campaignId"))),
             "campaign_status" or "get_campaign_status" => Status(w, Rules.Required(p, "campaignId")),
-            _ => throw new DomainError("Unknown operation.")
+            "inventory_summary" => InventorySummary(w, p),
+            "review_inbox" => InboxBrief(w, p),
+            _ => OutreachRead(w, op, p)
         };
     }
     private object Mutate(Workspace w, string op, JsonElement p, Access a)
@@ -59,7 +58,6 @@ public sealed partial class DispatchService(DispatchStore store, MailSettings ma
         object result = op switch {
             "upsert_contact" => UpsertContact(w, p, a),
             "upsert_contacts" => Batch(p, item => UpsertContact(w, item, a)),
-            "save_group" => SaveGroup(w, p),
             "save_filter" => SaveFilter(w, p),
             "delete_filter" => DeleteFilter(w, p, a),
             "save_folder" => SaveFolder(w, p),
@@ -85,7 +83,11 @@ public sealed partial class DispatchService(DispatchStore store, MailSettings ma
             "simulate_inbound" => Simulate(w, p, a),
             "import_quarantined" => ImportQuarantined(w, p, a),
             "retry_reply" => RetryReply(w, p, a),
-            _ => throw new DomainError("Unknown operation.", 404)
+            "approve_and_queue" => Release(w, p, a),
+            "save_mail_policy" => SaveMailPolicy(w, p, a),
+            "resolve_decision" => ResolveDecision(w, p, a),
+            "import_inventory" or "reserve_inventory" or "release_inventory" => InventoryCommand(w, op, p, a),
+            _ => OutreachWrite(w, op, p, a)
         };
         Rules.Audit(w, a.Actor, op, Rules.Text(p, "id", 100, w.Id)); return result;
     }
@@ -95,24 +97,10 @@ public sealed partial class DispatchService(DispatchStore store, MailSettings ma
         if (instructions != w.Instructions) foreach (var draft in w.Drafts) Rules.Invalidate(w, draft);
         w.Instructions = instructions; return new { w.Id, w.Name };
     }
-    private static object Batch<T>(JsonElement p, Func<JsonElement, T> action)
+    private static T[] Batch<T>(JsonElement p, Func<JsonElement, T> action)
     {
         if (!p.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array || items.GetArrayLength() is < 1 or > 200) throw new DomainError("Provide 1–200 items. The batch succeeds or fails together.");
         return items.EnumerateArray().Select(item => item.ValueKind == JsonValueKind.Object ? action(item) : throw new DomainError("Each item must be a JSON object.")).ToArray();
-    }
-    private static ContactGroup SaveGroup(Workspace w, JsonElement p)
-    {
-        var id = Rules.Text(p, "id"); var g = id.Length > 0 ? Rules.Find(w.Groups, id) : new ContactGroup();
-        if (id.Length > 0) { Rules.Version(g, p); g.Version++; } else w.Groups.Add(g);
-        g.Name = Rules.Required(p, "name", 160); g.Region = Rules.Text(p, "region", 80); g.Language = Rules.Text(p, "language", 40);
-        g.Tags = Rules.Strings(p, "tags"); g.Genres = Rules.Strings(p, "genres"); g.ContactIds = Rules.Strings(p, "contactIds", 1000, 80);
-        foreach (var member in g.ContactIds) Rules.Find(w.Contacts, member);
-        var filter = w.SavedFilters.SingleOrDefault(f => f.LegacyGroupId == g.Id);
-        if (filter is null) { filter = new() { Id = "legacy-group-" + g.Id, LegacyGroupId = g.Id }; w.SavedFilters.Add(filter); }
-        else filter.Version++;
-        filter.Name = g.Name; filter.TagsAll = [.. g.Tags]; filter.Genres = [.. g.Genres]; filter.ContactIds = [.. g.ContactIds];
-        filter.Regions = g.Region.Length == 0 ? [] : [g.Region]; filter.Languages = g.Language.Length == 0 ? [] : [g.Language];
-        return g;
     }
     private static Draft SaveDraft(Workspace w, JsonElement p)
     {
@@ -166,7 +154,9 @@ public sealed partial class DispatchService(DispatchStore store, MailSettings ma
         if (d.To != c.Email || d.ContextVersion != t.Version) throw new DomainError("The recipient or conversation changed. Edit and review the draft again.", 409);
         if (d.Body.Length == 0 || d.Subject.Length == 0 || d.Body.Contains("{{") || d.Subject.Contains("{{") || d.Body.Contains("}}") || d.Subject.Contains("}}")) throw new DomainError("Complete the draft before approval.");
         if (mail.LiveSending && d.Body.Contains("[DEMO DRAFT", StringComparison.Ordinal)) throw new DomainError("Replace the demo placeholder before approving real delivery.");
-        d.ApprovalHashVersion = 2; d.ApprovedHash = Rules.ApprovalHash(d, c, t, mail.Identity); d.ApprovedBy = a.Actor;
+        InventoryGuard.Validate(w, d, mail.LiveSending);
+        ValidateRelease(w, d);
+        d.ApprovedHash = Fingerprint(w, d); d.ApprovedBy = a.Actor;
         d.ApprovedAt = DateTimeOffset.UtcNow; d.State = "Approved"; return d;
     }
     private object Queue(Workspace w, JsonElement p, Access a)
@@ -181,7 +171,8 @@ public sealed partial class DispatchService(DispatchStore store, MailSettings ma
             var c = Rules.Find(w.Contacts, d.ContactId); var t = Rules.Find(w.Threads, d.ThreadId);
             var prior = w.Deliveries.LastOrDefault(x => x.DraftId == d.Id && x.DraftVersion == d.Version && x.State is not "Cancelled");
             if (prior is not null) { output.Add(prior); continue; }
-            if (d.State != "Approved" || !Rules.Eligible(c) || d.ApprovedHash != Rules.ApprovalHash(d, c, t, mail.Identity)) throw new DomainError("A selected draft no longer has valid approval. Nothing was queued.", 409);
+            if (d.State != "Approved" || !Rules.Eligible(c) || d.ApprovedHash != Fingerprint(w, d)) throw new DomainError("A selected draft no longer has valid approval. Nothing was queued.", 409);
+            ValidateRelease(w, d);
             var delivery = new Delivery { DraftId = d.Id, DraftVersion = d.Version, ApprovedHash = d.ApprovedHash!, DueAt = d.NotBefore ?? DateTimeOffset.UtcNow };
             w.Deliveries.Add(delivery); d.State = "Queued"; output.Add(delivery);
             if (d.CampaignId is not null)
@@ -206,7 +197,7 @@ public sealed partial class DispatchService(DispatchStore store, MailSettings ma
         var all = w.Messages.Where(m => m.ThreadId == t.Id).OrderBy(m => m.At).ToArray();
         var recent = all.TakeLast(12).Select(m => new { m.Id, m.Direction, m.Subject, body = m.Body.Length > 1800 ? m.Body[..1800] : m.Body, excerpted = m.Body.Length > 1800, m.At, m.Automatic, m.Simulated }).ToArray();
         return new {
-            workspaceInstructions = w.Instructions,
+            product = CampaignProduct(w, t.CampaignId), workspaceInstructions = w.Instructions,
             contact = new { c.Id, c.Name, c.Language, c.Region, c.Tags, c.Genres, c.Summary, c.RelationshipNotes, c.Sources, c.Suppressed, c.AddressStatus,
                 c.SubmissionPreference, c.SubmissionRestrictions, c.OutreachAuthorization, c.ReviewNote, c.ReviewEvidence },
             thread = t,
@@ -242,7 +233,8 @@ public sealed partial class DispatchService(DispatchStore store, MailSettings ma
     private static object ImportQuarantined(Workspace w, JsonElement p, Access a)
     {
         Owner(a); var item = Rules.Find(w.Quarantine, Rules.Required(p, "id")); Rules.Version(item, p);
-        if (!w.Contacts.Any(c => c.Email == item.From)) throw new DomainError("Create or verify a contact with this sender's email address first.");
+        var address = item.Direction == "Outbound" ? item.To : item.From;
+        if (!w.Contacts.Any(c => c.Email == address)) throw new DomainError("Create or verify a contact with the correspondent's address first.");
         w.Quarantine.Remove(item);
         return InboxRouting.Receive(w, item);
     }

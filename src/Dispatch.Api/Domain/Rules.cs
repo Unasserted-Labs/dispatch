@@ -56,16 +56,8 @@ public static class Rules
     public static T Find<T>(IEnumerable<T> values, string id) where T : Record => values.SingleOrDefault(x => x.Id == id) ?? throw new DomainError("Item not found in this workspace.", 404);
     public static bool Eligible(Contact c) => !c.Suppressed && c.OutreachAuthorization == "Approved" && c.AddressStatus != "Invalid" &&
         c.SubmissionPreference != "NoPitches" && (c.SubmissionPreference != "OptInOnly" || c.ContactBasis == "OptedIn");
-    public static bool LegacyEligible(Contact c) => !c.Suppressed && c.ContactBasis is "Invited" or "OptedIn" or "ExistingRelationship";
-    public static bool Matches(Contact c, ContactGroup g) =>
-        (g.ContactIds.Length == 0 || g.ContactIds.Contains(c.Id)) &&
-        (g.Region.Length == 0 || g.Region.Equals(c.Region, StringComparison.OrdinalIgnoreCase)) &&
-        (g.Language.Length == 0 || g.Language.Equals(c.Language, StringComparison.OrdinalIgnoreCase)) &&
-        g.Tags.All(t => c.Tags.Contains(t, StringComparer.OrdinalIgnoreCase)) &&
-        g.Genres.All(t => c.Genres.Contains(t, StringComparer.OrdinalIgnoreCase));
     public static string Hash(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
-    public static string ApprovalHash(Draft d, Contact c, Conversation t, string transportIdentity) => Hash(JsonSerializer.Serialize(new { hashVersion = 2, d.Id, d.Version, d.To, d.Subject, d.Body, d.NotBefore, d.ContextVersion, recipient = c.Email, policyVersion = c.PolicyVersion, threadVersion = t.Version, transportIdentity }));
-    public static string LegacyApprovalHash(Draft d, Contact c, Conversation t, string transportIdentity) => Hash(JsonSerializer.Serialize(new { d.Id, d.Version, d.To, d.Subject, d.Body, d.NotBefore, d.ContextVersion, contactVersion = c.Version, threadVersion = t.Version, transportIdentity }));
+    public static string ApprovalHash(Draft d, Contact c, Conversation t, string transportIdentity) => Hash(JsonSerializer.Serialize(new { hashVersion = 3, d.ReservationId, d.Id, d.Version, d.To, d.Subject, d.Body, d.NotBefore, d.ContextVersion, recipient = c.Email, policyVersion = c.PolicyVersion, threadVersion = t.Version, transportIdentity }));
     public static string PolicyFingerprint(Contact c) => Hash(JsonSerializer.Serialize(new { c.Name, c.Email, c.ContactBasis, c.Suppressed, c.AddressStatus, c.SubmissionPreference, c.SubmissionRestrictions, c.OutreachAuthorization, c.ReviewNote, c.ReviewEvidence }));
     public static bool Protected(Draft d) => d.State is "Sent" or "Captured" or "Sending" or "Unknown";
     public static bool MembershipLocked(Workspace w, Campaign campaign) => campaign.ReleasedAt is not null || campaign.State == "Released" ||

@@ -1,6 +1,7 @@
 using Dispatch.Domain;
 using Dispatch.Persistence;
-using MailKit.Security;
+using MailKit;
+using MailKit.Net.Smtp;
 using MimeKit;
 
 namespace Dispatch.Mail;
@@ -8,15 +9,21 @@ namespace Dispatch.Mail;
 public sealed record OutboundEnvelope(string WorkspaceId, string DeliveryId, string DraftId, string ThreadId, string To, string Subject, string Body, string? InReplyTo, string[] References);
 public sealed record SendReceipt(string State, string MessageId, string From, string Detail);
 
+public sealed class MailRejectedException(string message, bool transient) : Exception(message)
+{
+    public bool IsTransient { get; } = transient;
+}
+
 public sealed class MailTransport(MailSettings settings, DispatchStore store)
 {
     public async Task<SendReceipt> Send(OutboundEnvelope envelope, CancellationToken ct)
     {
         var message = new MimeMessage();
-        message.From.Add(MailboxAddress.Parse(Rules.Email(settings.From)));
+        message.From.Add(new MailboxAddress(settings.DisplayName, settings.From));
+        message.ReplyTo.AddRange(message.From);
         message.To.Add(MailboxAddress.Parse(Rules.Email(envelope.To)));
         message.Subject = Rules.Header(envelope.Subject);
-        message.MessageId = "dispatch." + envelope.DeliveryId + "@dispatch.local";
+        message.MessageId = "dispatch." + envelope.DeliveryId + settings.From[settings.From.LastIndexOf('@')..];
         message.Date = DateTimeOffset.UtcNow;
         if (!string.IsNullOrEmpty(envelope.InReplyTo)) message.InReplyTo = envelope.InReplyTo;
         foreach (var reference in envelope.References.TakeLast(30)) message.References.Add(reference);
@@ -34,12 +41,35 @@ public sealed class MailTransport(MailSettings settings, DispatchStore store)
             return new("Captured", message.MessageId, settings.From, "Saved locally as .eml. No external email was sent.");
         }
         if (envelope.Body.Contains("[DEMO DRAFT", StringComparison.Ordinal)) throw new InvalidOperationException("Replace the demo placeholder before using real delivery.");
-        using var smtp = new MailKit.Net.Smtp.SmtpClient { Timeout = 30000 };
-        await smtp.ConnectAsync(settings.SmtpHost, settings.SmtpPort, settings.SmtpPort == 465 ? SecureSocketOptions.SslOnConnect : SecureSocketOptions.StartTls, ct);
-        await smtp.AuthenticateAsync(settings.Username, settings.Password, ct);
-        await smtp.SendAsync(message, ct);
-        // A successful SMTP acceptance is not proof of delivery to the recipient's inbox.
-        try { await smtp.DisconnectAsync(true, ct); } catch (Exception ex) when (ex is IOException or OperationCanceledException) { }
-        return new("Submitted", message.MessageId, settings.From, "Accepted by the SMTP server; final delivery is not confirmed.");
+        using var smtp = new SmtpClient { Timeout = 30000 };
+        try
+        {
+            await smtp.ConnectAsync(settings.SmtpHost, settings.SmtpPort, settings.Tls(settings.SmtpPort), ct);
+            await smtp.AuthenticateAsync(settings.Username, settings.Password, ct);
+            await smtp.SendAsync(message, ct);
+        }
+        catch (SmtpCommandException error) when ((int)error.StatusCode is >= 400 and < 600)
+        {
+            throw new MailRejectedException($"SMTP refused submission with status {(int)error.StatusCode}.", (int)error.StatusCode < 500);
+        }
+
+        // No exception after acceptance may turn filing the sent copy into a retry of SMTP.
+        var detail = "Accepted by the SMTP server. Final delivery is not confirmed.";
+        try { await smtp.DisconnectAsync(true, ct); } catch (Exception) { /* Accepted. */ }
+        if (settings.AppendSent)
+        {
+            try
+            {
+                using var imap = await InboxMonitor.Connect(settings, ct);
+                var sent = await imap.GetFolderAsync(settings.SentFolder, ct);
+                await sent.AppendAsync(message, MessageFlags.Seen, ct);
+                await imap.DisconnectAsync(true, ct);
+            }
+            catch (Exception)
+            {
+                detail += " Could not confirm Sent filing. Check the provider. Do not resend.";
+            }
+        }
+        return new("Submitted", message.MessageId, settings.From, detail);
     }
 }

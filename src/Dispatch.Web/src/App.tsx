@@ -2,6 +2,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import {
   ArrowUpRight,
+  BarChart3,
+  Box,
+  Plug,
   Check,
   ChevronDown,
   CircleAlert,
@@ -22,6 +25,7 @@ import { Badge, Button } from "@unasserted/ui";
 import { action, api, ApiError, pairBrowser } from "./api";
 import { AppContext } from "./context";
 import { Dialogs } from "./Dialogs";
+import { ProductsView, AnalyticsView } from "./Outreach";
 import { ContactsView } from "./People";
 import { CampaignsView } from "./Campaigns";
 import { InboxView } from "./Inbox";
@@ -41,10 +45,14 @@ const navigation = [
   { name: "Inbox", icon: Inbox },
   { name: "Contacts", icon: Users },
   { name: "Campaigns", icon: Megaphone },
+  { name: "Products", icon: Box },
+  { name: "Analytics", icon: BarChart3 },
 ] as const;
 const descriptions: Record<string, string> = {
   Inbox: "Conversations and proposed replies, with the relationship in view.",
   Contacts: "Research contacts, review evidence, and select your audience.",
+  Products: "Manage facts and assets your team can use across campaigns.",
+  Analytics: "Track replies, verified coverage and attributed wishlists.",
   Campaigns: "Prepare your outreach, review the work, and choose when to send.",
 };
 function DispatchMark() {
@@ -233,13 +241,7 @@ export default function App() {
       return;
     }
     setSettingsOpen(false);
-    setPage(
-      next === "Groups"
-        ? "Contacts"
-        : next === "Approvals" || next === "Outbox"
-          ? "Campaigns"
-          : next,
-    );
+    setPage(next === "Approvals" || next === "Outbox" ? "Campaigns" : next);
     setMobileNav(false);
   };
   const reviewCampaign = (id: string) => {
@@ -360,6 +362,20 @@ export default function App() {
             newCampaign={() => setDialog({ kind: "campaign" })}
           />
           <div className="sidebar-bottom">
+            {!settings.grants.some(
+              (g) => g.workspaceId === workspace.id && !g.revoked,
+            ) && (
+              <button
+                className="sidebar-utility"
+                onClick={() => {
+                  setMobileNav(false);
+                  setDialog({ kind: "grant" });
+                }}
+              >
+                <Plug size={17} />
+                <span>Connect an agent</span>
+              </button>
+            )}
             <button className="sidebar-utility" onClick={() => go("Inbox")}>
               <Inbox size={17} />
               <span>Inbox</span>
@@ -509,6 +525,8 @@ export default function App() {
                 {page === "Inbox" && (
                   <InboxView open={setDialog} navigate={go} />
                 )}
+                {page === "Products" && <ProductsView />}
+                {page === "Analytics" && <AnalyticsView />}
                 {page === "Contacts" && <ContactsView open={setDialog} />}
                 {page === "Campaigns" && (
                   <CampaignsView
@@ -562,7 +580,7 @@ export default function App() {
         )}
         {dialog && (
           <Dialogs
-            key={`${workspace.id}:${dialog.kind}:${"draft" in dialog ? dialog.draft?.id || "new" : "contact" in dialog ? dialog.contact?.id || "new" : "group" in dialog ? dialog.group?.id || "new" : "new"}`}
+            key={`${workspace.id}:${dialog.kind}:${"draft" in dialog ? dialog.draft?.id || "new" : "contact" in dialog ? dialog.contact?.id || "new" : "new"}`}
             dialog={dialog}
             onClose={() => setDialog(null)}
           />

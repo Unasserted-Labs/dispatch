@@ -6,7 +6,7 @@ using Microsoft.Agents.AI;
 
 namespace Dispatch.Agents;
 
-public sealed class ReplyWriter(IHttpClientFactory factory, IConfiguration configuration, ChatGptSession chatGpt)
+public sealed class ReplyWriter(IHttpClientFactory factory, Dispatch.Mail.ConnectionSettings connections, ChatGptSession chatGpt)
 {
     public async Task<(string Body, string Origin)> Write(Workspace w, ReplyJob job, AppSettings settings, CancellationToken cancellationToken)
     {
@@ -17,7 +17,7 @@ public sealed class ReplyWriter(IHttpClientFactory factory, IConfiguration confi
         timeout.CancelAfter(TimeSpan.FromMinutes(2));
         Func<CancellationToken,Task<string>> credential = settings.AiProvider switch {
             "ChatGPT" => chatGpt.AccessToken,
-            "OpenAI" => _ => Task.FromResult(configuration["OpenAI:ApiKey"] ?? Environment.GetEnvironmentVariable("OPENAI_API_KEY") ?? throw new DomainError("Configure an OpenAI API key in environment or user secrets. API billing is separate from ChatGPT.")),
+            "OpenAI" => _ => Task.FromResult(connections.Current.ApiKey ?? throw new DomainError("Configure an OpenAI API key in Settings. API billing is separate from ChatGPT.")),
             _ => throw new DomainError("Unknown AI provider.")
         };
         using var client = new ResponsesClient(factory.CreateClient("openai"), credential, settings.Model);

@@ -1,3 +1,5 @@
+import { MailboxFields, type MailForm } from "./MailboxFields";
+import { DeliveryPolicy } from "./Release";
 import { useEffect, useState } from "react";
 import {
   ArrowUpRight,
@@ -33,6 +35,16 @@ export function SettingsView({ open }: { open: OpenDialog }) {
   const [models, setModels] = useState<{ id: string; name: string }[]>([]);
   const [modelError, setModelError] = useState("");
   const [loadingModels, setLoadingModels] = useState(false);
+  const [mail, setMail] = useState<MailForm>({
+    ...settings.mailbox,
+    password: "",
+    clearPassword: false,
+  });
+  const [revision, setRevision] = useState(settings.revision);
+  const [apiKey, setApiKey] = useState("");
+  const [clearApiKey, setClearApiKey] = useState(false);
+  const [testingMail, setTestingMail] = useState(false);
+  const [testResult, setTestResult] = useState("");
   const [theme, setTheme] = useState<ThemeMode>(readTheme);
   const [section, setSection] = useState("Workspace");
   useEffect(() => {
@@ -41,6 +53,26 @@ export function SettingsView({ open }: { open: OpenDialog }) {
     media.addEventListener("change", update);
     return () => media.removeEventListener("change", update);
   }, [theme]);
+  async function testMail() {
+    setTestingMail(true);
+    setTestResult("");
+    try {
+      const result = await api<{ detail: string }>(
+        "/api/mail/test",
+        "POST",
+        mail,
+      );
+      setTestResult(result.detail);
+    } catch (error) {
+      setTestResult(
+        error instanceof Error
+          ? error.message
+          : "Could not verify the mailbox.",
+      );
+    } finally {
+      setTestingMail(false);
+    }
+  }
   async function loadModels() {
     setLoadingModels(true);
     setModelError("");
@@ -65,11 +97,40 @@ export function SettingsView({ open }: { open: OpenDialog }) {
   ]);
   async function saveSettings() {
     await run(async () => {
-      await api("/api/settings", "PUT", {
+      const changed =
+        JSON.stringify(mail) !==
+        JSON.stringify({
+          ...settings.mailbox,
+          password: "",
+          clearPassword: false,
+        });
+      const confirmLive =
+        mail.liveSending &&
+        (changed || mailboxWorkspace !== settings.app.mailboxWorkspace);
+      if (
+        confirmLive &&
+        !window.confirm(
+          "Enable live SMTP from " +
+            mail.from +
+            "? Approved messages can be sent to real recipients.",
+        )
+      )
+        return;
+      const saved = await api<{ revision: string }>("/api/settings", "PUT", {
+        revision,
+        confirmLive,
+        ...(changed ? { mail } : {}),
+        apiKey: provider === "OpenAI" ? apiKey : "",
+        clearApiKey,
         aiProvider: provider,
         model: provider === "Demo" ? "" : model,
         mailboxWorkspace,
       });
+      setRevision(saved.revision);
+      setApiKey("");
+      setClearApiKey(false);
+      setMail({ ...mail, password: "", clearPassword: false });
+      setTestResult("");
       await refresh();
       return true;
     }, "Provider and mailbox settings saved.");
@@ -271,6 +332,8 @@ export function SettingsView({ open }: { open: OpenDialog }) {
                         const next = e.target
                           .value as Settings["app"]["aiProvider"];
                         setProvider(next);
+                        setClearApiKey(false);
+                        setApiKey("");
                         setModel(
                           next === settings.app.aiProvider
                             ? settings.app.model
@@ -353,19 +416,36 @@ export function SettingsView({ open }: { open: OpenDialog }) {
                           placeholder="Model ID"
                         />
                       </Field>
-                      <div className="inline-note">
-                        {settings.apiKeyConfigured ? (
-                          "An OpenAI API key is configured."
-                        ) : (
-                          <>
-                            Set <code>OPENAI_API_KEY</code> or the{" "}
-                            <code>OpenAI:ApiKey</code> user secret on the server
-                            first.
-                          </>
-                        )}{" "}
-                        API usage is billed separately from your ChatGPT plan.
-                      </div>
+                      <Field
+                        label="OpenAI API key"
+                        hint="API usage is billed separately from your ChatGPT plan."
+                      >
+                        <input
+                          type="password"
+                          autoComplete="new-password"
+                          value={apiKey}
+                          placeholder={
+                            settings.apiKeyConfigured
+                              ? "Leave blank to keep key"
+                              : "Enter API key"
+                          }
+                          onChange={(e) => {
+                            setApiKey(e.target.value);
+                            setClearApiKey(false);
+                          }}
+                        />
+                      </Field>
                     </>
+                  )}
+                  {settings.apiKeyConfigured && provider !== "OpenAI" && (
+                    <label className="checkbox-field">
+                      <input
+                        type="checkbox"
+                        checked={clearApiKey}
+                        onChange={(e) => setClearApiKey(e.target.checked)}
+                      />{" "}
+                      Forget OpenAI API key on this device
+                    </label>
                   )}
                   {provider === "Demo" && (
                     <div className="inline-note">
@@ -402,6 +482,28 @@ export function SettingsView({ open }: { open: OpenDialog }) {
                     </p>
                     <p>{settings.mailStatus}</p>
                   </div>
+                  <MailboxFields
+                    mail={mail}
+                    configured={settings.passwordConfigured}
+                    local={settings.localMail}
+                    change={(next) => {
+                      setMail(next);
+                      setTestResult("");
+                    }}
+                  />
+                  <div>
+                    <Button
+                      type="button"
+                      disabled={busy || testingMail}
+                      onClick={() => void testMail()}
+                    >
+                      {testingMail ? "Testing connection…" : "Test connection"}
+                    </Button>
+                    <p role="status" className="field-hint">
+                      {testResult ||
+                        "Check SMTP sign-in and read access to Inbox and Sent without sending a message."}
+                    </p>
+                  </div>
                   <Field label="Route incoming mail to">
                     <select
                       value={mailboxWorkspace}
@@ -416,13 +518,11 @@ export function SettingsView({ open }: { open: OpenDialog }) {
                     </select>
                   </Field>
                   <div className="inline-note">
-                    {settings.mail.receiveEnabled
-                      ? "IMAP monitoring is enabled at launch."
-                      : "IMAP monitoring is currently off."}{" "}
-                    Mailbox credentials and live SMTP delivery are configured
-                    when starting DISPATCH.{" "}
+                    Saved credentials are protected on this device. Test
+                    connection checks the entered settings without saving or
+                    sending.{" "}
                     <a
-                      href="https://github.com/Unasserted-Labs/dispatch/blob/feature/dispatch-v0/README.md"
+                      href="https://github.com/Unasserted-Labs/dispatch/blob/feature/dispatch-v2-creator-outreach/docs/mail.md"
                       target="_blank"
                       rel="noreferrer"
                     >
@@ -436,11 +536,13 @@ export function SettingsView({ open }: { open: OpenDialog }) {
                       variant="primary"
                       disabled={
                         busy ||
+                        testingMail ||
                         (provider === "ChatGPT" &&
                           (!settings.chatGpt.planEnabled ||
                             !models.some((m) => m.id === model))) ||
                         (provider === "OpenAI" &&
-                          (!model.trim() || !settings.apiKeyConfigured))
+                          (!model.trim() ||
+                            (!settings.apiKeyConfigured && !apiKey.trim())))
                       }
                     >
                       Save provider & mailbox
@@ -448,6 +550,9 @@ export function SettingsView({ open }: { open: OpenDialog }) {
                   </div>
                 </div>
               </form>
+              <DeliveryPolicy
+                key={workspace.id + ":" + workspace.mailPolicies[0]?.version}
+              />
             </section>
           </>
         )}

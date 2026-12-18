@@ -1,3 +1,4 @@
+import { CreatorResearch } from "./Outreach";
 import { useState } from "react";
 import { Edit3, Mail, Plus, Search, ShieldCheck, Tag, X } from "lucide-react";
 import { Badge, Button, EmptyState } from "@unasserted/ui";
@@ -436,6 +437,7 @@ export function ContactsView({ open }: { open: OpenDialog }) {
           Add contact to campaign
         </Button>
       </div>
+      <CreatorResearch key={contact.id} contact={contact} />
       <ContactHistory contact={contact} open={open} />
       <section>
         <Button
@@ -535,35 +537,5 @@ export function ContactHistory({
         <p className="muted small-text">No correspondence yet.</p>
       )}
     </section>
-  );
-}
-
-// Compatibility for contextual links to the old Groups view; filters are optional contact tools.
-export function GroupsView({ open }: { open: OpenDialog }) {
-  const { workspace } = useApp();
-  return (
-    <div className="saved-filter-list">
-      <div className="section-title">
-        <h2>Saved contact filters</h2>
-        <Button
-          onClick={() => open({ kind: "saveFilter", criteria: emptyFilter() })}
-        >
-          <Plus />
-          Save filter
-        </Button>
-      </div>
-      {(workspace.savedFilters || []).map((filter) => (
-        <article className="note-card" key={filter.id}>
-          <h3>{filter.name}</h3>
-          <p>
-            {workspace.contacts.filter((c) => filterMatches(c, filter)).length}{" "}
-            matching contacts
-          </p>
-          <Button onClick={() => open({ kind: "saveFilter", filter })}>
-            Edit filter
-          </Button>
-        </article>
-      ))}
-    </div>
   );
 }

@@ -8,7 +8,6 @@ import { ContactReviewDialog } from "./ContactReview";
 import type {
   Campaign,
   Contact,
-  ContactGroup,
   DialogState,
   Draft,
   Grant,
@@ -20,7 +19,6 @@ import {
   dateInput,
   eligible,
   formatDate,
-  matches,
   splitList,
   terminal,
   contactFilterCriteria,
@@ -57,8 +55,6 @@ export function Dialogs({
   switch (dialog.kind) {
     case "contact":
       return <ContactDialog contact={dialog.contact} onClose={onClose} />;
-    case "group":
-      return <GroupDialog group={dialog.group} onClose={onClose} />;
     case "campaign":
       return <CampaignDialog dialog={dialog} onClose={onClose} />;
     case "reviewContacts":
@@ -243,160 +239,6 @@ function ContactDialog({
   );
 }
 
-function GroupDialog({
-  group,
-  onClose,
-}: {
-  group?: ContactGroup;
-  onClose: () => void;
-}) {
-  const { workspace, mutate, busy } = useApp();
-  const [form, setForm] = useState({
-    name: group?.name || "",
-    language: group?.language || "",
-    region: group?.region || "",
-    tags: group?.tags.join(", ") || "",
-    genres: group?.genres.join(", ") || "",
-  });
-  const [ids, setIds] = useState<string[]>(group?.contactIds || []);
-  const [manual, setManual] = useState(Boolean(group?.contactIds.length));
-  const set = (key: keyof typeof form, value: string) =>
-    setForm((old) => ({ ...old, [key]: value }));
-  const proposed = {
-    ...form,
-    id: "",
-    version: 1,
-    tags: splitList(form.tags),
-    genres: splitList(form.genres),
-    contactIds: manual ? ids : [],
-  };
-  const members = workspace.contacts.filter((c) => matches(c, proposed));
-  async function save() {
-    if (manual && ids.length === 0) return;
-    const result = await mutate(
-      "save_group",
-      {
-        ...proposed,
-        ...(group ? { id: group.id, version: group.version } : {}),
-      },
-      "Group saved.",
-    );
-    if (result) onClose();
-  }
-  return (
-    <Modal
-      title={group ? "Edit group" : "New group"}
-      description="Groups can follow filters or a set of selected contacts."
-      onClose={onClose}
-    >
-      <form onSubmit={(e) => submit(e, save)}>
-        <div className="form-fields">
-          <Field label="Group name">
-            <input
-              autoFocus
-              required
-              maxLength={160}
-              value={form.name}
-              onChange={(e) => set("name", e.target.value)}
-            />
-          </Field>
-          <div className="field-grid">
-            <Field label="Language">
-              <input
-                maxLength={40}
-                placeholder="Any language"
-                value={form.language}
-                onChange={(e) => set("language", e.target.value)}
-              />
-            </Field>
-            <Field label="Region">
-              <input
-                maxLength={80}
-                placeholder="Any region"
-                value={form.region}
-                onChange={(e) => set("region", e.target.value)}
-              />
-            </Field>
-            <Field label="Required tags">
-              <input
-                placeholder="creator, YouTube"
-                value={form.tags}
-                onChange={(e) => set("tags", e.target.value)}
-              />
-            </Field>
-            <Field label="Required interests">
-              <input
-                placeholder="roguelite"
-                value={form.genres}
-                onChange={(e) => set("genres", e.target.value)}
-              />
-            </Field>
-          </div>
-          <label className="check-row">
-            <input
-              type="checkbox"
-              checked={manual}
-              onChange={(e) => setManual(e.target.checked)}
-            />
-            <span>
-              Restrict to selected contacts
-              <small>All filters also apply to these contacts.</small>
-            </span>
-          </label>
-          {manual && (
-            <div className="check-list">
-              {workspace.contacts.length ? (
-                workspace.contacts.map((c) => (
-                  <label className="check-row" key={c.id}>
-                    <input
-                      type="checkbox"
-                      checked={ids.includes(c.id)}
-                      onChange={(e) =>
-                        setIds(
-                          e.target.checked
-                            ? [...ids, c.id]
-                            : ids.filter((id) => id !== c.id),
-                        )
-                      }
-                    />
-                    <span>
-                      {c.name}
-                      <small>{c.email}</small>
-                    </span>
-                  </label>
-                ))
-              ) : (
-                <small>Create a contact first.</small>
-              )}
-              {ids.length === 0 && <small>Select at least one contact.</small>}
-            </div>
-          )}
-          <div className="inline-note">
-            <strong>
-              {manual && ids.length === 0 ? 0 : members.length} matching
-              contacts
-            </strong>{" "}
-            · {manual && ids.length === 0 ? 0 : members.filter(eligible).length}{" "}
-            eligible for outreach.
-            <br />A prepared campaign keeps its reviewed audience even when a
-            group changes.
-          </div>
-        </div>
-        <footer className="form-footer">
-          <Button onClick={onClose}>Cancel</Button>
-          <Button
-            type="submit"
-            variant="primary"
-            disabled={busy || (manual && !ids.length)}
-          >
-            Save group
-          </Button>
-        </footer>
-      </form>
-    </Modal>
-  );
-}
-
 function CampaignDialog({
   dialog,
   onClose,
@@ -542,7 +384,7 @@ function CampaignDialog({
             </div>
           </details>
           <p className="field-hint">
-            No group, mailbox, or AI account is required to prepare this
+            No mailbox or AI account is required to prepare this
             campaign. Contacts awaiting review remain visible as campaign work.
           </p>
         </div>
@@ -1191,12 +1033,21 @@ function SimulateDialog({
 function GrantDialog({ onClose }: { onClose: () => void }) {
   type CreatedGrant = Grant & {
     token: string;
-    configuration?: Record<string, unknown> | null;
+    configuration?: {
+      mcpServers: {
+        dispatch: {
+          command: string;
+          args: string[];
+          env: Record<string, string>;
+        };
+      };
+    } | null;
     warning?: string;
   };
   const { workspace, run, refresh, busy } = useApp();
   const [name, setName] = useState("");
   const [canWrite, setCanWrite] = useState(true);
+  const [client, setClient] = useState("codex");
   const [created, setCreated] = useState<CreatedGrant | null>(null);
   const [copied, setCopied] = useState(false);
   async function create() {
@@ -1211,9 +1062,21 @@ function GrantDialog({ onClose }: { onClose: () => void }) {
     });
     if (result) setCreated(result);
   }
-  const config = created?.configuration
-    ? JSON.stringify(created.configuration, null, 2)
-    : "";
+  const server = created?.configuration?.mcpServers.dispatch;
+  const config = !server
+    ? ""
+    : client === "codex"
+      ? [
+          "[mcp_servers.dispatch]",
+          "command = " + JSON.stringify(server.command),
+          "args = " + JSON.stringify(server.args),
+          "",
+          "[mcp_servers.dispatch.env]",
+          ...Object.entries(server.env).map(
+            ([key, value]) => key + " = " + JSON.stringify(value),
+          ),
+        ].join("\n")
+      : JSON.stringify(created?.configuration, null, 2);
   return (
     <Modal
       title={created ? "Connect your agent" : "New agent connection"}
@@ -1230,9 +1093,34 @@ function GrantDialog({ onClose }: { onClose: () => void }) {
           <div className="form-fields agent-secret-card">
             {config ? (
               <>
+                <Field label="Local MCP client">
+                  <select
+                    value={client}
+                    onChange={(e) => {
+                      setClient(e.target.value);
+                      setCopied(false);
+                    }}
+                  >
+                    <option value="codex">Codex · TOML</option>
+                    <option value="json">
+                      Claude Desktop or compatible client · JSON
+                    </option>
+                  </select>
+                </Field>
                 <div className="inline-note">
-                  Add this configuration to your agent client and keep DISPATCH
-                  running. It contains a private token for this workspace.
+                  {client === "codex" ? (
+                    <>
+                      Add this section to your private{" "}
+                      <code>~/.codex/config.toml</code>.
+                    </>
+                  ) : (
+                    <>
+                      Merge this entry into your client’s local MCP
+                      configuration.
+                    </>
+                  )}{" "}
+                  Keep the token out of chat and version control. Leave Dispatch
+                  running on this computer and reload your client.
                 </div>
                 <pre className="secret-config agent-configuration">
                   {config}
@@ -1294,8 +1182,8 @@ function GrantDialog({ onClose }: { onClose: () => void }) {
               </span>
             </label>
             <div className="inline-note">
-              Agents can prepare work for review. Approval, recipient
-              permission, and release stay with you.
+              Use your existing assistant over MCP. No AI account in Dispatch is
+              required. The agent cannot approve or send mail.
             </div>
           </div>
           <Footer onClose={onClose} busy={busy} label="Create connection" />

@@ -1,3 +1,5 @@
+import { BatchRelease } from "./Release";
+import { CampaignProduct } from "./Outreach";
 import { useEffect, useState } from "react";
 import { Check, FileText, Megaphone, Plus, Send, Users } from "lucide-react";
 import { Badge, Button, EmptyState, Field } from "@unasserted/ui";
@@ -155,6 +157,7 @@ export function CampaignsView({
             {approved.length} approved and held
           </p>
         </div>
+        <BatchRelease campaignId={campaign.id} key={campaign.id} />
         <Button
           variant="primary"
           disabled={!approved.length || busy}
@@ -296,6 +299,7 @@ export function CampaignsView({
               onReview={() => setTab("Review")}
             />
             <ExistingDrafts campaign={campaign} />
+            <CampaignProduct key={campaign.id} campaign={campaign} />
             <CampaignSettings
               key={`${campaign.id}:settings`}
               campaign={campaign}

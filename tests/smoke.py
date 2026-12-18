@@ -161,7 +161,11 @@ def mcp_checks(app, token, workspace):
             send({"jsonrpc": "2.0", "method": "notifications/initialized"})
             send({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
             names = {tool["name"] for tool in result(2)["tools"]}
-            require({"list_dispatch_actions", "perform_dispatch_action"} <= names, "Missing MCP tools")
+            required = {"list_dispatch_actions", "perform_dispatch_action", "get_brief", "get_creator_context",
+                        "preview_audience", "get_product_context", "upsert_creator_evidence", "prepare_wave",
+                        "preparation_status", "inventory_summary", "record_coverage", "get_performance",
+                        "dispatch_review_inbox", "dispatch_prepare_reply"}
+            require(required <= names, f"Missing MCP tools {required - names}")
             send({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "list_dispatch_actions", "arguments": {}}})
             response = result(3)
             require(not response.get("isError"), "MCP catalog failed")
@@ -169,6 +173,11 @@ def mcp_checks(app, token, workspace):
             require(catalog["workspace"]["id"] == workspace, "MCP did not use its scoped workspace")
             send({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "perform_dispatch_action", "arguments": {"operation": "approve_draft", "inputJson": "{}"}}})
             require(result(4).get("isError") is True, "MCP must reject approval")
+            for i, tool in enumerate(("get_brief", "dispatch_review_inbox", "get_performance"), start=5):
+                send({"jsonrpc": "2.0", "id": i, "method": "tools/call", "params": {"name": tool, "arguments": {}}})
+                output = result(i)
+                require(not output.get("isError") and "OTHER_WORKSPACE_SECRET" not in json.dumps(output), tool)
+                require(isinstance(json.loads(output["content"][0]["text"]), dict), tool)
         finally:
             process.terminate()
             try:
@@ -199,8 +208,7 @@ def run(app):
     app.action(workspace, "save_workspace", {"name": "Launch campaign", "instructions": "Offer a preview; do not promise payments."})
     contact = app.action(workspace, "upsert_contact", {"name": "Aya", "email": "aya@example.invalid", "language": "ja", "region": "Japan", "tags": ["creator"], "genres": ["roguelite"], "summary": "Publishes roguelite videos.", "relationshipNotes": "Prefers short emails.", "sources": ["https://example.invalid/contact"], "contactBasis": "Invited", "basisNote": "Published invitation to submit relevant games."})
     contact_id = contact["id"]
-    group = app.action(workspace, "save_group", {"name": "Japanese creators", "language": "ja", "tags": ["creator"], "genres": ["roguelite"]})
-    campaign = app.action(workspace, "create_campaign", {"name": "Preview launch", "groupId": group["id"], "instructions": "Offer optional access.", "subjectTemplate": "Preview for {{name}}", "bodyTemplate": "Hi {{name}}, here is an optional preview for {{region}}."})
+    campaign = app.action(workspace, "create_campaign", {"name": "Preview launch", "contactIds": [contact_id], "instructions": "Offer optional access.", "subjectTemplate": "Preview for {{name}}", "bodyTemplate": "Hi {{name}}, here is an optional preview for {{region}}."})
     preview = app.action(workspace, "campaign_preview", {"campaignId": campaign["id"]})
     require(len(preview) == 1 and preview[0]["eligible"], "Audience filters must match eligible contacts")
     prepared = app.action(workspace, "prepare_campaign", {"campaignId": campaign["id"], "version": campaign["version"]})
@@ -309,14 +317,28 @@ def run(app):
     app.action(workspace, "approve_draft", {"id": pending["id"], "version": pending["version"]})
     app.action(workspace, "queue_drafts", {"items": [{"id": pending["id"], "version": pending["version"]}]})
     app.stop()
-    with contextlib.closing(sqlite3.connect(app.data / "dispatch.db")) as db, db:
-        row = db.execute("SELECT document FROM workspaces WHERE id=?", (workspace,)).fetchone()
-        persisted = json.loads(row[0])
-        interrupted = dict(next(d for d in persisted["drafts"] if d["id"] == pending["id"]), id="interrupted-draft", state="Sending")
-        persisted["drafts"].append(interrupted)
-        persisted["deliveries"].append({"id": "interrupted-delivery", "version": 1, "draftId": interrupted["id"], "draftVersion": interrupted["version"], "approvedHash": interrupted["approvedHash"], "state": "Sending", "dueAt": scheduled_at, "detail": ""})
-        persisted["replyJobs"].append({"id": "interrupted-job", "version": 1, "threadId": pending["threadId"], "contextVersion": 1, "state": "Running", "detail": ""})
-        db.execute("UPDATE workspaces SET document=? WHERE id=?", (json.dumps(persisted), workspace))
+    with contextlib.closing(sqlite3.connect(app.data / "dispatch-v2.db")) as db, db:
+        db.execute("PRAGMA foreign_keys=ON")
+        db.row_factory = sqlite3.Row
+        require("document" not in {row["name"] for row in db.execute("PRAGMA table_info(Workspaces)")},
+                "V2 must use relational rows")
+
+        def clone(table, lookup, **changes):
+            original = db.execute(f"SELECT * FROM {table} WHERE WorkspaceId=? AND {lookup}=?",
+                                  (workspace, pending["id"])).fetchone()
+            values = {**dict(original), **changes}
+            del values["RowId"]
+            columns = ", ".join(f'"{name}"' for name in values)
+            slots = ", ".join("?" for _ in values)
+            db.execute(f"INSERT INTO {table} ({columns}) VALUES ({slots})", tuple(values.values()))
+
+        clone("Drafts", "Id", Id="interrupted-draft", State="Sending")
+        clone("Deliveries", "DraftId", Id="interrupted-delivery", DraftId="interrupted-draft", State="Sending")
+        db.execute("""INSERT INTO ReplyJobs
+                    (WorkspaceId,Id,Version,ThreadId,ContextVersion,State,Detail)
+                    VALUES (?, 'interrupted-job', 1, ?, 1, 'Running', '')""",
+                   (workspace, pending["threadId"]))
+        require(not db.execute("PRAGMA foreign_key_check").fetchall(), "Invalid workspace relationships")
     app.start()
     state = app.snapshot(workspace)
     require(next(c for c in state["contacts"] if c["id"] == contact_id)["suppressed"], "Contact policy must survive restart")
@@ -342,11 +364,46 @@ def run(app):
     print("PASS: real HTTP workflow, approval/release boundary, inbox/replies, scoped MCP, scheduling, SQLite rollback and restart recovery")
 
 
+def connection_settings(app):
+    def read():
+        return app.request("GET", "/api/settings")[1]
+
+    initial = read()
+    mailbox = dict(initial["mailbox"], smtpHost="smtp.example.invalid", imapHost="imap.example.invalid",
+                   username="studio", password="synthetic-pass-982", **{"from": "press@example.invalid"})
+    data = {"mail": mailbox, "revision": initial["revision"], "aiProvider": "Demo", "apiKey": "synthetic-key-521"}
+    app.request("PUT", "/api/settings", {**data, "mail": {**mailbox, "smtpPort": 70000}}, expected=400)
+    app.request("PUT", "/api/settings", {**data, "mail": {**mailbox, "liveSending": True}}, expected=400)
+    require(read()["revision"] == initial["revision"], "Failed save changed configuration")
+    response = app.request("PUT", "/api/settings", data)[1]
+    app.request("PUT", "/api/settings", data, expected=409)
+    current = read()
+    require(current["mail"]["from"] == mailbox["from"] and current["mail"]["mode"].startswith("Capture"),
+            "Settings did not update without restarting")
+    require(current["passwordConfigured"] and current["apiKeyConfigured"], "Secrets not saved")
+    app.request("POST", "/api/mail/test", {**current["mailbox"], "smtpHost": "other.example.invalid"}, expected=400)
+    app.request("PUT", "/api/settings", {"revision": current["revision"],
+                                        "mail": {**current["mailbox"], "displayName": "Studio"} })
+    app.stop()
+    for secret in (mailbox["password"], data["apiKey"]):
+        require(secret not in json.dumps([response, current]), "Secret in owner API response")
+        for path in [app.log_path, *app.data.glob("dispatch-v2.db*")]:
+            require(secret.encode() not in path.read_bytes(), "Plaintext credential persisted")
+    app.start()
+    current = read()
+    require(current["mailbox"]["displayName"] == "Studio" and current["passwordConfigured"] and
+            current["apiKeyConfigured"], "Restart or partial edit lost saved settings")
+    app.request("PUT", "/api/settings", {"revision": current["revision"], "clearApiKey": True,
+                                        "mail": {**current["mailbox"], "clearPassword": True}})
+    require(not read()["passwordConfigured"] and not read()["apiKeyConfigured"], "Secrets not cleared")
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="dispatch-smoke-") as directory:
         app = App(directory)
         try:
             run(app)
+            connection_settings(app)
         except Exception:
             if app.log_path.exists():
                 print("Server diagnostics:\n" + app.log_path.read_text()[-14000:])
