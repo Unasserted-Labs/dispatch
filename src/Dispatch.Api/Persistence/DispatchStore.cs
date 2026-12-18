@@ -18,6 +18,36 @@ public sealed class DispatchStore : IDisposable
     private readonly FileStream _processLock;
     public string DataDirectory { get; }
 
+    private void BackupBeforeUpgrade(DispatchDbContext db)
+    {
+        var folder = Path.Combine(DataDirectory, "backups");
+        Directory.CreateDirectory(folder);
+        var path = Path.Combine(folder, $"pre-upgrade-{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}.db");
+        var temporary = path + ".partial";
+        try
+        {
+            var source = (SqliteConnection)db.Database.GetDbConnection();
+            using (var backup = new SqliteConnection(new SqliteConnectionStringBuilder {
+                DataSource = temporary, Pooling = false
+            }.ToString()))
+            {
+                backup.Open();
+                source.BackupDatabase(backup);
+                using var check = backup.CreateCommand();
+                check.CommandText = "PRAGMA integrity_check";
+                if (check.ExecuteScalar() as string != "ok") throw new InvalidDataException("Backup integrity check failed.");
+                check.CommandText = "PRAGMA foreign_key_check";
+                if (check.ExecuteScalar() != null) throw new InvalidDataException("Backup has broken references.");
+            }
+            File.Move(temporary, path);
+        }
+        catch (Exception error)
+        {
+            throw new InvalidOperationException("Could not verify the pre-upgrade backup. Migration stopped.", error);
+        }
+        finally { File.Delete(temporary); }
+    }
+
     public DispatchStore(string directory)
     {
         DataDirectory = Path.GetFullPath(directory);
@@ -43,6 +73,9 @@ public sealed class DispatchStore : IDisposable
             _options = new DbContextOptionsBuilder<DispatchDbContext>()
                 .UseSqlite(connection.ToString()).Options;
             using var db = Open();
+            if (File.Exists(connection.DataSource) && new FileInfo(connection.DataSource).Length > 0 &&
+                db.Database.GetPendingMigrations().Any())
+                BackupBeforeUpgrade(db);
             db.Database.ExecuteSqlRaw("PRAGMA journal_mode=WAL");
             db.Database.Migrate();
         }
