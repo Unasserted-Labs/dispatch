@@ -88,6 +88,13 @@ export function ContactEvidence({
   showHistory?: boolean;
 }) {
   const { workspace } = useApp();
+  const previous = workspace.audit
+    .filter(
+      (a) =>
+        a.entityId === contact.id && a.action.startsWith("previous_email:"),
+    )
+    .at(-1)
+    ?.action.slice("previous_email:".length);
   const history = workspace.threads
     .filter((t) => t.contactId === contact.id)
     .slice()
@@ -103,7 +110,13 @@ export function ContactEvidence({
         <span className="avatar">{contact.name.slice(0, 2).toUpperCase()}</span>
         <div>
           <strong>{contact.name}</strong>
-          <span>{contact.email}</span>
+          <span>
+            {!contact.reviewedAt &&
+              previous &&
+              previous !== contact.email &&
+              previous + " → "}
+            {contact.email}
+          </span>
         </div>
         <Badge tone={eligible(contact) ? "good" : "neutral"}>
           {contactReviewLabel(contact)}

@@ -35,6 +35,8 @@ public sealed class Contact : Record
 {
     [System.ComponentModel.DataAnnotations.Schema.NotMapped]
     public bool EvidenceHold { get; set; }
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+    public bool RouteHold { get; set; }
     public string Name { get; set; } = "";
     public string Email { get; set; } = "";
     public string Language { get; set; } = "en";

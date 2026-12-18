@@ -34,6 +34,7 @@ export function CreatorDecisions({ campaign: c }: { campaign: Campaign }) {
       proposal: latestProposal(x, w.contactReviewProposals),
       routes: w.contactRoutes.filter((r) => r.contactId === x.id),
       held:
+        x.routeHold ||
         x.evidenceHold ||
         x.suppressed ||
         x.submissionPreference === "NoPitches" ||
@@ -177,6 +178,27 @@ export function CreatorDecisions({ campaign: c }: { campaign: Campaign }) {
                   <p key={i}>
                     {r.kind} · {r.destination} · {r.status} · {r.source}{" "}
                     {r.notes}
+                    {editable &&
+                      r.kind === "Email" &&
+                      r.destination === x.email &&
+                      r.status !== "Observed" && (
+                        <Button
+                          disabled={busy}
+                          onClick={() => {
+                            if (
+                              window.confirm(
+                                "Confirm you verified this source and want to lift the email route hold. Contact permission remains separate.",
+                              )
+                            )
+                              void mutate("save_contact_route", {
+                                ...r,
+                                status: "Observed",
+                              });
+                          }}
+                        >
+                          Mark source verified
+                        </Button>
+                      )}
                   </p>
                 ))}
                 {x.sources.map((s) => (

@@ -150,6 +150,11 @@ internal sealed class DispatchDbContext(DbContextOptions<DispatchDbContext> opti
             campaign.ContactIds = byCampaign[campaign.Id].ToArray();
             campaign.Audience = [.. campaign.ContactIds];
         }
+        foreach (var route in w.ContactRoutes.Where(r => r.Kind == "Email" && r.Status != "Observed"))
+        {
+            var contact = w.Contacts.FirstOrDefault(c => c.Id == route.ContactId && c.Email == route.Destination);
+            if (contact != null) contact.RouteHold = true;
+        }
         foreach (var proposal in w.ContactReviewProposals.Where(p => p.Status == "Pending" && p.Restrictive))
         {
             var contact = w.Contacts.FirstOrDefault(c => c.Id == proposal.ContactId && c.Email == proposal.Email);

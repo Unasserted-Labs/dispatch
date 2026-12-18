@@ -24,7 +24,7 @@ public sealed class CreatorTools(AgentBridge bridge)
     public Task<string> upsert_contacts(CreatorInput[] items, CancellationToken ct) =>
         bridge.PerformObject("upsert_contacts", new { items }, ct);
 
-    [McpServerTool, Description("Record manual Form, WeChat, QQ, PlatformMessage, Agency or Other routes. Use Uncertain for unreachable sources. Never sends.")]
+    [McpServerTool, Description("Record current Email or manual Form, WeChat, QQ, PlatformMessage, Agency or Other routes. Use Uncertain for unreachable sources. Never sends.")]
     public Task<string> save_contact_routes(RouteInput[] items, CancellationToken ct) =>
         bridge.PerformObject("save_contact_routes", new { items }, ct);
 

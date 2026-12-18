@@ -148,6 +148,24 @@ def international(app):
     agent("select_creators", payload, 403)
     require(not agent("campaign_decisions", scope)["permitted"]["select"], "Revocation ignored")
 
+    # A missing page pauses just the current route, without declaring an invalid address.
+    person = creators[25]
+    route = {"contactId": person["id"], "kind": "Email", "destination": person["email"],
+             "source": "https://example.invalid/gone", "status": "Uncertain"}
+    held = agent("save_contact_route", route)
+    require(agent("campaign_decisions", scope)["uncertain"] == 1, "Unreachable source not surfaced")
+    current = app.snapshot(w)["contacts"][25]
+    require(current["routeHold"] and current["addressStatus"] != "Invalid", "Unreachable became invalid")
+    clear = {**route, "version": held["version"], "status": "Observed"}
+    agent("save_contact_route", clear, 403)
+    app.action(w, "save_contact_route", clear)
+    agent("upsert_contact", {**ref(person), "email": "updated@example.invalid"})
+    changes = agent("campaign_decisions", {**scope, "includeRows": True})["rows"]
+    require(any(r["changes"].get("email", {}).get("current") == person["email"] for r in changes), "Missing email diff")
+    restricted = app.action(w, "review_contact", {**ref(creators[26]), "submissionPreference": "NoPitches",
+                            "reviewNote": "Published prohibition"})
+    app.action(w, "review_contacts", {"items": [{**ref(restricted), "submissionPreference": "OpenToPitches",
+               "outreachAuthorization": "Approved"}]}, 409)
 
 if __name__ == "__main__":
     with TemporaryDirectory() as directory:

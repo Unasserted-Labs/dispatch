@@ -177,6 +177,7 @@ public sealed partial class DispatchService
     {
         var result = new List<string>();
         if (c.Email.Length == 0) result.Add("manual_route");
+        if (c.RouteHold) result.Add("email_route_hold");
         if (c.EvidenceHold) result.Add("conflicting_evidence");
         if (c.Suppressed) result.Add("suppressed");
         if (c.AddressStatus == "Invalid") result.Add("invalid_address");
@@ -188,6 +189,7 @@ public sealed partial class DispatchService
     }
     private static string BlockerStep(string code) => code switch {
         "manual_route" => "Use the recorded manual route. No email destination.",
+        "email_route_hold" => "Inspect the held email source before outreach.",
         "conflicting_evidence" => "Resolve contradictory evidence before outreach.",
         "suppressed" => "Respect suppression; only the owner can review whether it should be lifted.",
         "invalid_address" => "Correct and review the recipient address.",

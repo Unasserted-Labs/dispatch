@@ -93,7 +93,7 @@ public sealed partial class DispatchService(DispatchStore store, MailSettings ma
             "set_contact_policy" => ContactPolicy(w, p, a),
             "propose_contact_review" => ProposeContactReview(w, p, a),
             "review_contact" => ReviewContact(w, p, a),
-            "review_contacts" => Batch(p, item => ReviewContact(w, item, a)),
+            "review_contacts" => Batch(p, item => ReviewContact(w, item, a, bulk: true)),
             "save_workspace" => SaveWorkspace(w, p, a),
             "simulate_inbound" => Simulate(w, p, a),
             "import_quarantined" => ImportQuarantined(w, p, a),

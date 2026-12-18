@@ -47,9 +47,12 @@ public sealed partial class DispatchService
         var oldBasis = c.ContactBasis; var oldBasisNote = c.BasisNote;
         if (!created && c.Email != email)
         {
-            if (c.Suppressed || c.EvidenceHold) throw new DomainError("Keep the suppressed address on this contact. Add a separate contact for the new address.", 409);
+            if (c.Suppressed || c.EvidenceHold || c.RouteHold) throw new DomainError("This address is suppressed or on hold. Resolve the outstanding restriction before changing it.", 409);
             if (!a.Owner && (c.OutreachAuthorization != "Unreviewed" || c.ReviewedAt is not null || c.ReviewEvidence.Count > 0))
                 throw new DomainError("An agent cannot replace the address on an owner-reviewed contact. Propose a correction for owner review.", 403);
+            if (c.Email.Length > 0)
+                Rules.Audit(w, a.Actor, "previous_email:" + c.Email, c.Id);
+            c.RouteHold = w.ContactRoutes.Any(r => r.ContactId == c.Id && r.Kind == "Email" && r.Destination == email && r.Status != "Observed");
             c.AddressStatus = "Unverified"; c.OutreachAuthorization = "Unreviewed"; c.ReviewedAt = null; c.ReviewedBy = null;
             c.ContactBasis = "Unknown";
             c.BasisNote = c.ReviewNote = c.SubmissionRestrictions = "";
@@ -166,10 +169,16 @@ public sealed partial class DispatchService
         w.ContactReviewProposals.Add(proposal); return proposal;
     }
 
-    private static Contact ReviewContact(Workspace w, JsonElement p, Access a)
+    private static Contact ReviewContact(Workspace w, JsonElement p, Access a, bool bulk = false)
     {
         Owner(a); var c = Rules.Find(w.Contacts, Rules.Required(p, "id")); Rules.Version(c, p);
         var before = JsonSerializer.Serialize(c, DispatchStore.Json); var policyBefore = Rules.PolicyFingerprint(c);
+        if (bulk && (Rules.Flag(p, "rejectProposal") ||
+            c.Suppressed && !Rules.Flag(p, "suppressed", true) ||
+            c.AddressStatus == "Invalid" && Rules.Text(p,"addressStatus",80,c.AddressStatus) != c.AddressStatus ||
+            c.SubmissionPreference is "NoPitches" or "OptInOnly" && Rules.Text(p,"submissionPreference",80,c.SubmissionPreference) != c.SubmissionPreference ||
+            c.SubmissionRestrictions.Length > 0 && Rules.Text(p,"submissionRestrictions",3000,c.SubmissionRestrictions) != c.SubmissionRestrictions))
+            throw new DomainError("Review this restriction individually before lifting it.",409);
         var proposalId = Rules.Text(p, "proposalId");
         var proposal = proposalId.Length == 0 ? null : Rules.Find(w.ContactReviewProposals, proposalId);
         if (proposal is not null && (proposal.ContactId != c.Id || proposal.Email != c.Email || proposal.Status != "Pending"))

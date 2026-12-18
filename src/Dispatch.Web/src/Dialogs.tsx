@@ -95,6 +95,8 @@ function ContactDialog({
   const [form, setForm] = useState({
     name: contact?.name || "",
     email: contact?.email || "",
+    platform: "",
+    channelUrl: "",
     language: contact?.language || "en",
     region: contact?.region || "",
     tags: contact?.tags.join(", ") || "",
@@ -146,12 +148,32 @@ function ContactDialog({
             <Field label="Email">
               <input
                 type="email"
-                required
+                required={!!contact?.email}
                 maxLength={254}
                 value={form.email}
                 onChange={(e) => set("email", e.target.value)}
               />
             </Field>
+            {!contact && (
+              <>
+                <Field label="Channel URL" hint="Required without an email">
+                  <input
+                    type="url"
+                    required={!form.email || !!form.platform}
+                    value={form.channelUrl}
+                    onChange={(e) => set("channelUrl", e.target.value)}
+                  />
+                </Field>
+                <Field label="Platform">
+                  <input
+                    required={!form.email || !!form.channelUrl}
+                    maxLength={80}
+                    value={form.platform}
+                    onChange={(e) => set("platform", e.target.value)}
+                  />
+                </Field>
+              </>
+            )}
             <Field
               label="Language"
               hint="Use a language code, such as en, ja, or es."

@@ -15,6 +15,7 @@ export interface Contact extends Entity {
   contactBasis: string;
   basisNote: string;
   evidenceHold: boolean;
+  routeHold?: boolean;
   suppressed: boolean;
   addressStatus: "Unverified" | "Verified" | "Invalid";
   submissionPreference: "Unknown" | "OpenToPitches" | "OptInOnly" | "NoPitches";
@@ -223,6 +224,7 @@ export interface Workspace {
     at: string;
   }[];
   contactRoutes: {
+    version: number;
     contactId: string;
     destination: string;
     kind: string;
@@ -352,23 +354,26 @@ export type OpenDialog = (dialog: DialogState) => void;
 export const eligible = (c: Contact) =>
   !!c.email &&
   !c.evidenceHold &&
+  !c.routeHold &&
   !c.suppressed &&
   c.addressStatus !== "Invalid" &&
   c.outreachAuthorization === "Approved" &&
   c.submissionPreference !== "NoPitches" &&
   (c.submissionPreference !== "OptInOnly" || c.contactBasis === "OptedIn");
 export const contactReviewLabel = (c: Contact) =>
-  c.suppressed
-    ? "Suppressed"
-    : c.addressStatus === "Invalid"
-      ? "Invalid address"
-      : c.submissionPreference === "NoPitches"
-        ? "No pitches"
-        : c.outreachAuthorization === "Declined"
-          ? "Not authorized"
-          : eligible(c)
-            ? "Authorized"
-            : "Needs review";
+  c.routeHold
+    ? "Email route on hold"
+    : c.suppressed
+      ? "Suppressed"
+      : c.addressStatus === "Invalid"
+        ? "Invalid address"
+        : c.submissionPreference === "NoPitches"
+          ? "No pitches"
+          : c.outreachAuthorization === "Declined"
+            ? "Not authorized"
+            : eligible(c)
+              ? "Authorized"
+              : "Needs review";
 export const emptyFilter = (): ContactFilterCriteria => ({
   query: "",
   tagsAll: [],
