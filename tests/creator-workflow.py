@@ -90,12 +90,72 @@ def exercise(app):
     require(not op("create_product_draft", game)["approved"], "Agent published product")
     require(not op("get_brief")["products"], "Draft exposed as approved")
 
+
+def international(app):
+    w = app.request("POST", "/api/workspaces", {"name": "Degenerate Wizard"})[1]["id"]
+    grant = app.request("POST", "/api/connections", {"workspaceId": w, "name": "Scout", "canWrite": True})[1]
+
+    def agent(operation, payload, status=200):
+        return app.action(w, operation, payload, status, grant["token"])
+
+    creators = agent("upsert_contacts", {"items": [
+        {"name": f"Creator {i}", "email": f"creator{i}@example.invalid", "language": "en"}
+        for i in range(100)]})
+    proposals = [{"contactId": c["id"], "version": c["version"], "summary": "Research"} for c in creators]
+    agent("propose_contact_reviews", {"items": proposals})
+    updated = {"items": [{**p, "summary": "Refreshed"} for p in proposals[:65]]}
+    first = agent("propose_contact_reviews", updated)
+    require(first == agent("propose_contact_reviews", updated), "Retry produced additional work")
+    require(agent("get_brief", {})["pendingEvidence"] == 100, "Actionable reviews grew")
+    require(len(app.snapshot(w)["contactReviewProposals"]) == 165, "History overwritten")
+    app.action(w, "review_contact", {**ref(creators[0]), "proposalId": first[0]["id"],
+                                    "outreachAuthorization": "Declined", "reviewNote": "Owner override"})
+    agent("propose_contact_reviews", updated, 409)
+    require(agent("get_brief", {})["pendingEvidence"] == 99, "Concurrent owner decision lost")
+
+    manual = agent("upsert_contacts", {"items": [
+        {"name": f"Manual {i}", "channelUrl": f"https://example.invalid/channel/{i}",
+         "platform": "Bilibili" if i < 22 else "YouTube", "language": "zh" if i < 22 else "ja"}
+        for i in range(23)]})
+    agent("save_contact_routes", {"items": [
+        {"contactId": c["id"], "kind": ["WeChat", "QQ", "PlatformMessage"][i % 3] if i < 22 else "Form",
+         "destination": f"https://example.invalid/contact/{i}", "source": "https://example.invalid/about"}
+        for i, c in enumerate(manual)]})
+    campaign = agent("create_campaign", {"name": "International"})
+    scope = {"campaignId": campaign["id"]}
+    enabled = app.action(w, "delegate_selection", {**scope, "version": 1, "grantId": grant["id"]})
+    items = [{"contactId": c["id"], "choice": "Selected" if i < 100 else "Reserve",
+              "reason": "Roguelike coverage", "evidence": [f"https://example.invalid/sample/{i}"]}
+             for i, c in enumerate(creators[23:] + manual + creators[:23])]
+    payload = {**scope, "version": enabled["version"], "items": items}
+    before = app.snapshot(w)
+    picked = agent("select_creators", payload)
+    summary = agent("campaign_decisions", {**scope, "route": "Email"})
+    require([summary[k] for k in ("members", "selected", "filteredSelected", "manualSelected", "reserves")] ==
+            [100, 100, 77, 23, 23], "Wrong international mix")
+    require({x["language"]: x["count"] for x in summary["byLanguage"]} == {"en": 77, "zh": 22, "ja": 1}, "Substitution")
+    rows = [row["id"] for offset in range(0, 123, 25) for row in
+            agent("campaign_decisions", {**scope, "includeRows": True, "offset": offset})["rows"]]
+    require(len(set(rows)) == len(rows) == 123, "Unstable paging")
+    state = app.snapshot(w)
+    require(state["campaigns"][0]["contactIds"] == [x["contactId"] for x in items[:100]], "Reserve substituted")
+    require(all(state[k] == before[k] for k in ("contacts", "drafts", "deliveries", "inventoryAssets", "contactReviewHistory")),
+            "Selection changed protected data")
+    require(all(not c["email"] for c in state["contacts"][-23:]), "Placeholder email")
+    undo = agent("select_creators", {**scope, "version": picked["version"], "items": [{**items[0], "choice": "Candidate"}]})
+    require(agent("campaign_decisions", scope)["selected"] == 99, "Selection not reversed")
+    app.action(w, "delegate_selection", {**scope, "version": undo["version"], "grantId": None})
+    agent("select_creators", payload, 403)
+    require(not agent("campaign_decisions", scope)["permitted"]["select"], "Revocation ignored")
+
+
 if __name__ == "__main__":
     with TemporaryDirectory() as directory:
         app = App(directory)
         try:
             app.start()
             exercise(app)
+            international(app)
             print("PASS: creator workflow")
         finally:
             app.stop()

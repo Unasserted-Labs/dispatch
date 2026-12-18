@@ -62,6 +62,10 @@ jobs:
         env:
           DISPATCH_EXPECT_UI: '1'
         run: python tests/smoke.py
+      - name: Replay international creator selection
+        run: python tests/creator-workflow.py
+      - name: Verify legacy research upgrade
+        run: python tests/upgrade-creators.py
       - name: Exercise campaign review
         run: python tests/campaign-review-smoke.py
       - name: Exercise creator research and performance
