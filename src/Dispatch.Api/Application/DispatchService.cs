@@ -9,7 +9,10 @@ namespace Dispatch.Application;
 public sealed partial class DispatchService(DispatchStore store, MailSettings mail, Microsoft.AspNetCore.DataProtection.IDataProtectionProvider keyProtection)
 {
     private static readonly HashSet<string> Reads = ["list_contacts", "search_contacts", ..OutreachReads, "inventory_summary", "review_inbox", "list_filters", "list_folders", "campaign_decisions", "preview_merge", "list_campaigns", "list_threads", "get_context", "get_contact_context", "get_thread_messages", "list_drafts", "campaign_preview", "campaign_status", "get_campaign_status"];
-    private static readonly HashSet<string> AgentWrites = ["upsert_contact", "upsert_contacts", ..OutreachWrites, "select_creators", "save_contact_route", "save_filter", "create_campaign", "save_campaign", "replace_campaign_contacts", "prepare_campaign", "add_campaign_contacts", "remove_campaign_contacts", "upsert_campaign_drafts", "propose_contact_review", "save_draft", "create_drafts", "save_folder", "move_campaign"];
+    private static readonly HashSet<string> AgentWrites = ["propose_workspace", "create_product_draft", "propose_contact_reviews", "save_contact_routes", "upsert_contact", "upsert_contacts", ..OutreachWrites, "select_creators", "save_contact_route", "save_filter", "create_campaign", "save_campaign", "replace_campaign_contacts", "prepare_campaign", "add_campaign_contacts", "remove_campaign_contacts", "upsert_campaign_drafts", "propose_contact_review", "save_draft", "create_drafts", "save_folder", "move_campaign"];
+    public static string[] Available(Access access) =>
+        (access.CanWrite ? Reads.Concat(AgentWrites) : Reads).Order().ToArray();
+
     public static object Catalog => new {
         outreach = Dispatch.Integrations.OutreachTools.Examples, reads = Reads.Order().ToArray(), preparation = AgentWrites.Order().ToArray(),
         policy = "Agent connections are workspace-scoped. They cannot approve, send, release campaigns, change contact permission, access credentials, or enable a live provider. Imported research is a summary with source pointers, not a research corpus."
@@ -58,6 +61,10 @@ public sealed partial class DispatchService(DispatchStore store, MailSettings ma
     private object Mutate(Workspace w, string op, JsonElement p, Access a)
     {
         object result = op switch {
+            "propose_workspace" => ProposeWorkspace(w, p, a),
+            "create_product_draft" => SaveProduct(w, p, a, true),
+            "save_contact_routes" => Batch(p, item => SaveRoute(w, item, a)),
+            "propose_contact_reviews" => Batch(p, item => ProposeContactReview(w, item, a)),
             "delegate_selection" => DelegateSelection(w, p, a),
             "select_creators" => SelectCreators(w, p, a),
             "save_contact_route" => SaveRoute(w, p, a),
@@ -99,9 +106,20 @@ public sealed partial class DispatchService(DispatchStore store, MailSettings ma
         };
         Rules.Audit(w, a.Actor, op, Rules.Text(p, "id", 100, w.Id)); return result;
     }
+    private static object ProposeWorkspace(Workspace w, JsonElement p, Access a)
+    {
+        if (!p.TryGetProperty("revision", out var revision) || revision.ValueKind != JsonValueKind.Number ||
+            !revision.TryGetInt64(out var current) || current != w.Revision)
+            throw new DomainError("Refresh get_brief before proposing workspace settings.",409);
+        w.SuggestedName = Rules.Required(p, "name", 120);
+        w.SuggestedInstructions = Rules.Text(p, "instructions", 6000);
+        w.SuggestedBy = a.Actor;
+        return new { w.SuggestedName, w.SuggestedInstructions, w.SuggestedBy };
+    }
+
     private static object SaveWorkspace(Workspace w, JsonElement p, Access a)
     {
-        Owner(a); w.Name = Rules.Required(p, "name", 120); var instructions = Rules.Text(p, "instructions", 6000);
+        Owner(a); w.SuggestedName = w.SuggestedInstructions = w.SuggestedBy = null; w.Name = Rules.Required(p, "name", 120); var instructions = Rules.Text(p, "instructions", 6000);
         if (instructions != w.Instructions) foreach (var draft in w.Drafts) Rules.Invalidate(w, draft);
         w.Instructions = instructions; return new { w.Id, w.Name };
     }

@@ -81,6 +81,14 @@ def exercise(app):
     require(summary["selected"] == summary["reserves"] == summary["holds"] == 1, "Wrong decisions")
     require(summary["rows"][0]["changes"]["submissionPreference"]["proposed"] == "NoPitches", "Missing diff")
     require(summary["permitted"]["select"] and not summary["evidence"], "Wrong capability")
+    setup = {"revision": op("get_brief")["revision"], "name": "Proposed", "instructions": "Review manually"}
+    op("propose_workspace", setup)
+    op("propose_workspace", setup, 409)
+    require(state()["name"] == "Studio" and state()["suggestedName"] == "Proposed", "Workspace applied silently")
+    game = {"name": "Degenerate Wizard", "storeUrl": "https://example.invalid/game", "facts": "Test"}
+    op("create_product_draft", {**game, "approved": True}, 403)
+    require(not op("create_product_draft", game)["approved"], "Agent published product")
+    require(not op("get_brief")["products"], "Draft exposed as approved")
 
 if __name__ == "__main__":
     with TemporaryDirectory() as directory:

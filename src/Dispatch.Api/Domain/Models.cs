@@ -8,6 +8,9 @@ public sealed partial class Workspace
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string Name { get; set; } = "My workspace";
     public string Instructions { get; set; } = "";
+    public string? SuggestedName { get; set; }
+    public string? SuggestedInstructions { get; set; }
+    public string? SuggestedBy { get; set; }
     public long Revision { get; set; }
     public List<Contact> Contacts { get; set; } = [];
     public List<SavedFilter> SavedFilters { get; set; } = [];

@@ -186,6 +186,27 @@ export function SettingsView({ open }: { open: OpenDialog }) {
         {section === "Workspace" && (
           <section>
             <h2>Workspace</h2>
+            {workspace.suggestedName && (
+              <section className="inline-note">
+                <h3>Suggested by {workspace.suggestedBy}</h3>
+                <strong>{workspace.suggestedName}</strong>
+                <p className="preserve-lines">
+                  {workspace.suggestedInstructions}
+                </p>
+                <Button
+                  onClick={() => {
+                    setName(workspace.suggestedName!);
+                    setInstructions(workspace.suggestedInstructions || "");
+                  }}
+                >
+                  Load suggestion for review
+                </Button>
+                <p>
+                  Saving the workspace applies the fields below and clears the
+                  suggestion.
+                </p>
+              </section>
+            )}
             <p className="muted">Set the context for your correspondence.</p>
             <form
               onSubmit={(e) => {

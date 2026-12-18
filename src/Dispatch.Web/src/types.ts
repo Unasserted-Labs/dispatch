@@ -210,6 +210,9 @@ export interface ReplyJob extends Entity {
   detail: string;
 }
 export interface Workspace {
+  suggestedName?: string | null;
+  suggestedInstructions?: string | null;
+  suggestedBy?: string | null;
   selectionHistory: {
     campaignId: string;
     contactId: string;

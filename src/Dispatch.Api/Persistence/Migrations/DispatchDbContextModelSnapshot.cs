@@ -1747,6 +1747,15 @@ namespace Dispatch.Persistence.Migrations
                         .IsConcurrencyToken()
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("SuggestedBy")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SuggestedInstructions")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SuggestedName")
+                        .HasColumnType("TEXT");
+
                     b.HasKey("Id");
 
                     b.ToTable("Workspaces");

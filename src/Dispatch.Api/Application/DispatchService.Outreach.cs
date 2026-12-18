@@ -13,7 +13,7 @@ public sealed partial class DispatchService
     private static object OutreachRead(Workspace w, string op, JsonElement p) => op switch
     {
         "get_brief" => new {
-            w.Name, w.Revision, contacts = w.Contacts.Count, channels = w.CreatorChannels.Count,
+            w.Name, w.Revision, w.SuggestedName, draftProducts = w.Products.Where(x => !x.Approved).Select(x => new { x.Id, x.Name, x.Version, x.StoreUrl }), contacts = w.Contacts.Count, channels = w.CreatorChannels.Count,
             products = w.Products.Where(x => x.Approved).Take(25).Select(x => new { x.Id, x.Version, x.Name, x.Languages }).ToArray(),
             campaigns = w.Campaigns.Where(c => c.State != "Archived").TakeLast(25).Select(x => new { x.Id, x.Version, x.Name, x.ProductId, x.State, members = x.ContactIds.Length }).ToArray(),
             draftsForReview = w.Drafts.Count(d => d.State == "Draft"), unknownSubmissions = w.Deliveries.Count(d => d.State == "Unknown"),
@@ -117,15 +117,19 @@ public sealed partial class DispatchService
         campaign.Version++;
     }
 
-    private static Product SaveProduct(Workspace w, JsonElement p, Access a)
+    private static Product SaveProduct(Workspace w, JsonElement p, Access a, bool draftOnly = false)
     {
-        Owner(a);
+        if (!draftOnly) Owner(a);
+        else if (Rules.Flag(p, "approved") || Rules.Text(p, "id").Length > 0)
+            throw new DomainError("Agents may only create unapproved products.",403);
         var id = Rules.Text(p, "id");
         var product = id.Length == 0 ? new Product() : Rules.Find(w.Products, id);
         if (id.Length > 0) Rules.Version(product, p);
         var before = JsonSerializer.Serialize(product, DispatchStore.Json);
         product.Name = Rules.Required(p, "name", 160);
         product.StoreUrl = WebUrl(Rules.Required(p, "storeUrl", 2000));
+        if (draftOnly && w.Products.Any(x => x.StoreUrl == product.StoreUrl))
+            throw new DomainError("A product already exists for that URL. Refresh get_brief.",409);
         product.Languages = Rules.Strings(p, "languages", 100, 64);
         product.Facts = Rules.Text(p, "facts", 12000);
         product.Assets = Rules.Strings(p, "assets", 30, 2000).Select(WebUrl).ToArray();
