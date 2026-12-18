@@ -117,7 +117,7 @@ Choose a provider and model in Settings. Provider selection is explicit:
 | ChatGPT | Uses the connected account's granted, eligible ChatGPT plan usage. Sign in and load the account's model catalog. |
 | OpenAI | Uses your configured OpenAI API key and separate API billing. |
 
-For API-key use, set `OPENAI_API_KEY` or `OpenAI__ApiKey` in the process environment. During development you can instead set the `OpenAI:ApiKey` user secret on `src/Dispatch.Api/Dispatch.Api.csproj`.
+To use an API key, open **Settings → AI & mailbox**, select **OpenAI API**, enter a model ID and key, then save. To forget the key, switch to Demo, check **Forget OpenAI API key on this device** and save. Alternatively, set `OPENAI_API_KEY` or `OpenAI__ApiKey` in the process environment. During development you can instead set the `OpenAI:ApiKey` user secret on `src/Dispatch.Api/Dispatch.Api.csproj`.
 
 DISPATCH supports **one saved ChatGPT connection**. Authentication alone does not establish plan-usage permission or successful inference. Account eligibility and limits are controlled by OpenAI. DISPATCH does not fall back from a ChatGPT request to API billing. Review usage at [ChatGPT Settings → Usage](https://chatgpt.com/settings/usage).
 
@@ -125,7 +125,7 @@ The built-in AI worker prepares replies to incoming messages. It does not resear
 
 ## Configure email
 
-Mail settings are read at startup. Follow the [mail guide](docs/mail.md) for the environment variables and connection checks. Incoming sync can run with capture enabled. Live SMTP requires healthy Inbox and Sent synchronization for the selected workspace. An interrupted SMTP submission is marked **Unknown** for reconciliation. Check the mailbox before preparing a replacement.
+Open **Settings → AI & mailbox**. Enter sender, login, password, SMTP and IMAP details. **Test connection** checks the form without sending or saving. Choose the receiving workspace and select **Save provider & mailbox**. Changes apply immediately. See the [mail guide](docs/mail.md) for optional host configuration and connection checks. Incoming sync can run with capture enabled. Live SMTP requires healthy Inbox and Sent synchronization for the selected workspace. An interrupted SMTP submission is marked **Unknown** for reconciliation. Check the mailbox before preparing a replacement.
 
 Workspace delivery rules include a pause switch, a rolling 24-hour limit for live submissions, a first-contact footer and the incoming reply mode. Choose **Manual or MCP only** to disable automatic drafting, **Prepare drafts for review** for suggestions, or **Answer one exact FAQ automatically** for a single approved answer in a selected campaign. Exact matching is limited to direct replies in verified threads and is tied to the approved product and sender. Model output always requires review.
 
@@ -152,7 +152,7 @@ See [the agent workflow guide](docs/agent-workflow.md) for client configuration,
 
 ## Storage and configuration
 
-By default, data is stored beneath the current user's .NET local application-data directory at `Unasserted/Dispatch`, for example `%LOCALAPPDATA%\Unasserted\Dispatch` on Windows. Set `Dispatch__DataDirectory` to choose another directory. Only one DISPATCH server process can use a given directory.
+By default, data is stored beneath the current user's .NET local application-data directory at `Unasserted/DispatchV2`, for example `%LOCALAPPDATA%\Unasserted\DispatchV2` on Windows. Set `Dispatch__DataDirectory` to choose another directory. Only one DISPATCH server process can use a given directory.
 
 The directory contains the SQLite database, protected game keys, captured messages, protected ChatGPT credentials and their protection keys, agent-token hashes, and the temporary private launch link. To back up or move an installation, stop DISPATCH and preserve the **whole directory**, including its protection keys. The database and local mail captures contain correspondence; they are not full-disk encrypted by DISPATCH.
 

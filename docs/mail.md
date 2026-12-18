@@ -5,12 +5,18 @@ Use one dedicated studio account with a single sender. The provider holds origin
 ## First connection
 
 1. Start with both switches off. This is the default. A released capture writes one local .eml per delivery in the V2 data directory. No message is submitted.
-2. Configure the dedicated account on the host with environment variables or .NET user secrets. Keep secrets out of version control, browser storage, command-line arguments and agent context. Restart after changes. This version supports username and password over verified TLS. Use a revocable app password if the provider requires one. OAuth-only accounts need a future adapter.
-3. In Settings, test the connection before live use. The owner-only POST /api/mail/test checks IMAP credentials and folder access plus SMTP authentication. It neither submits a test message nor imports history. It does not prove that an individual recipient can receive mail.
-4. Enable receiving, select the destination workspace and wait for the Inbox and Sent sync to succeed. Keep SMTP submission disabled for initial testing. Use a dedicated test workspace and addresses under your control. Check that a new incoming reply appears and an answer sent through webmail cancels a scheduled follow-up.
+2. In **Settings → AI & mailbox**, enter your sender email, display name, mailbox login, password and the two server names and ports. Expand **TLS, Sent folder and sync options** if needed. This version supports username and password over verified TLS. Use a revocable app password if the provider requires one. OAuth-only accounts need a future adapter.
+3. Use **Test connection** to check the entered settings before saving. The owner-only POST /api/mail/test checks IMAP credentials and folder access plus SMTP authentication. It neither submits a test message nor imports history. It does not prove that an individual recipient can receive mail.
+4. Check **Sync Inbox and Sent**, select the destination workspace, click **Save provider & mailbox** and wait for the Inbox and Sent sync to succeed. Keep SMTP submission disabled for initial testing. Use a dedicated test workspace and addresses under your control. Check that a new incoming reply appears and an answer sent through webmail cancels a scheduled follow-up.
 5. Separately enable live sending when ready. Review sender identity, provider rules, applicable outreach eligibility, approved campaign footer and recipient evidence. Changing the sender or transport invalidates old approval. Check the actual received message at a controlled address for SPF, DKIM and DMARC alignment. Never use an imported or captured simulation as an SMTP recipient list.
 
-### Host configuration
+### Saving and changing credentials
+
+Owner saves take effect without a restart. Dispatch stores the mailbox profile and optional API key locally using ASP.NET Data Protection. Protect the whole data directory, including its key ring. Leave the password blank to retain it. Re-enter it when changing servers, ports, TLS or login. Use **Forget password and disable mail** and save to clear it.
+
+The variables below supply startup defaults. Editing and saving mailbox fields overrides the whole mailbox profile on this installation. The OpenAI key has a separate override. Clearing a credential in the UI masks the corresponding host value. The UI does not modify system environment variables. Host-only changes require restarting the process.
+
+### Optional host configuration
 
 | Environment variable | Default | Purpose |
 |---|---|---|

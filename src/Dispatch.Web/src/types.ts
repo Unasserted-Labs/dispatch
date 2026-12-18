@@ -249,6 +249,27 @@ export interface Settings {
     model: string;
     mailboxWorkspace: string;
   };
+  revision: string;
+  passwordConfigured: boolean;
+  localMail: boolean;
+  localKey: boolean;
+  mailbox: {
+    from: string;
+    displayName: string;
+    username: string;
+    smtpHost: string;
+    smtpPort: number;
+    imapHost: string;
+    imapPort: number;
+    sentFolder: string;
+    implicitTls: boolean;
+    appendSent: boolean;
+    pollSeconds: number;
+    historyCount: number;
+    replayLimit: number;
+    receiveEnabled: boolean;
+    liveSending: boolean;
+  };
   mail: {
     mode: string;
     from: string;

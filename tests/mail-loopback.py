@@ -198,10 +198,15 @@ def exercise(app, folders):
     app.start()
     result = app.request("POST", "/api/mail/test")[1]
     require("No message sent" in result["detail"] and not app.sends, "Connection test submitted mail")
+    profile = app.request("GET", "/api/settings")[1]
+    candidate = {**profile["mailbox"], "displayName": "Studio test", "password": PASSWORD}
+    probe = app.request("POST", "/api/mail/test", candidate)[1]
+    require("No message sent" in probe["detail"] and not app.sends, "Candidate test sent mail")
+    require(app.request("GET", "/api/settings")[1]["revision"] == profile["revision"], "Test persisted changes")
     workspace = app.request("POST", "/api/workspaces", {"name": "HotBoxed Studios"})[1]["id"]
     action = lambda op, data: app.action(workspace, op, data)
     state = lambda: app.snapshot(workspace)
-    app.request("PUT", "/api/settings", {"aiProvider": "Demo", "mailboxWorkspace": workspace})
+    app.request("PUT", "/api/settings", {"aiProvider": "Demo", "mailboxWorkspace": workspace, "mail": candidate, "confirmLive": True})
     contact = action("upsert_contact", {"name": "Aya", "email": CREATOR})
     action("review_contact", {"id": contact["id"], "version": contact["version"],
                               "addressStatus": "Verified", "submissionPreference": "OpenToPitches",
@@ -221,7 +226,7 @@ def exercise(app, folders):
     thread, _ = queue(contactId=contact["id"], body="こんにちは、Aya!")
     eventually(lambda: state()["messages"], "SMTP message was not submitted")
     sent = email.message_from_bytes(folders["Sent"][0], policy=email.policy.default)
-    require(str(sent["To"]) == CREATOR and str(sent["From"]) == STUDIO and "こんにちは" in sent.get_content(),
+    require(str(sent["To"]) == CREATOR and sent["From"].addresses[0].addr_spec == STUDIO and sent["From"].addresses[0].display_name == "Studio test" and "こんにちは" in sent.get_content(),
             "Unexpected SMTP message")
     reply = message(CREATOR, STUDIO, "<p>興味があります AAA11-333DD-ZZZZZ</p><script>hidden</script>",
                     "reply", sent["Message-ID"], subtype="html")

@@ -109,7 +109,7 @@ ChatGPT credentials use ASP.NET Data Protection and local protection keys. The a
 
 Both ChatGPT and API-key inference use a stateless, streamed Responses request. Provider selection is explicit; failure does not switch billing paths. The adapter requires successful stream completion before returning a usable draft. The user can manage ChatGPT usage at `https://chatgpt.com/settings/usage`.
 
-Mailbox secrets come from environment variables or development user secrets. The browser and agent API do not return them. Protect the whole data directory, including database, captures, and protection keys; credential protection is not full-database encryption.
+The owner can configure mailbox and API credentials in Settings. A protected SQLite setting takes precedence over host defaults. Saving waits for active mailbox operations, replaces the runtime and triggers a fresh sync before live sending. The browser and agent API do not return them. Protect the whole data directory, including database, captures, and protection keys; credential protection is not full-database encryption.
 
 Official integration references:
 

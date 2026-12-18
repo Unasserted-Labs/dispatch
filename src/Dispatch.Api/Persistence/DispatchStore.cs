@@ -149,13 +149,18 @@ public sealed class DispatchStore : IDisposable
         }
     }
 
-    public void Set<T>(string key, T value)
+    public void Set<T>(string key, T value) => SetMany((key, value!));
+
+    public void SetMany(params (string Key, object Value)[] values)
     {
         lock (_gate)
         {
             using var db = Open();
-            var setting = db.Settings.Find(key) ?? db.Settings.Add(new Setting { Key = key }).Entity;
-            setting.Value = JsonSerializer.Serialize(value, Json);
+            foreach (var (key, value) in values)
+            {
+                var setting = db.Settings.Find(key) ?? db.Settings.Add(new Setting { Key = key }).Entity;
+                setting.Value = JsonSerializer.Serialize(value, Json);
+            }
             db.SaveChanges();
         }
     }

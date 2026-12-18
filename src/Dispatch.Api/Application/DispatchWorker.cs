@@ -5,8 +5,20 @@ using Dispatch.Persistence;
 
 namespace Dispatch.Application;
 
-public sealed class DispatchWorker(DispatchService service, DispatchStore store, MailSettings mail, MailTransport transport, InboxMonitor inbox, ReplyWriter writer, ILogger<DispatchWorker> logger) : BackgroundService
+public sealed class DispatchWorker(ConnectionSettings connections, DispatchStore store, ReplyWriter writer, ILogger<DispatchWorker> logger) : BackgroundService
 {
+    private MailSettings mail => connections.Current.Mail;
+    private DispatchService service => connections.Current.Service;
+    private InboxMonitor inbox => connections.Current.Inbox;
+    private MailTransport transport => connections.Current.Transport;
+
+    private async Task WithMailbox(Func<CancellationToken, Task> work, CancellationToken ct)
+    {
+        await connections.Gate.WaitAsync(ct);
+        try { await work(ct); }
+        finally { connections.Gate.Release(); }
+    }
+
     public override Task StartAsync(CancellationToken cancellationToken)
     {
         // Do not expose a stale in-flight status via the owner API on restart.
@@ -38,7 +50,7 @@ public sealed class DispatchWorker(DispatchService service, DispatchStore store,
     {
         while (!ct.IsCancellationRequested)
         {
-            try { await DeliverOne(ct); }
+            try { await WithMailbox(DeliverOne, ct); }
             catch (Exception ex) when (!ct.IsCancellationRequested) { logger.LogWarning("Delivery worker iteration failed ({Kind}); no automatic replay of in-flight sends.", ex.GetType().Name); }
             await Task.Delay(TimeSpan.FromSeconds(2), ct);
         }
@@ -119,9 +131,9 @@ public sealed class DispatchWorker(DispatchService service, DispatchStore store,
     {
         while (!ct.IsCancellationRequested)
         {
-            try { await inbox.Poll(ct); }
+            try { await WithMailbox(token => inbox.Poll(token), ct); }
             catch (Exception ex) when (!ct.IsCancellationRequested) { store.Set("mail-status", "IMAP sync failed (" + ex.GetType().Name + "). Verify mailbox configuration. No message cursor was skipped for the failed operation."); }
-            await Task.Delay(inbox.PollDelay, ct);
+            await connections.Wake.WaitAsync(inbox.PollDelay, ct);
         }
     }
     private async Task ReplyLoop(CancellationToken ct)

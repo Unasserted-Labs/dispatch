@@ -29,12 +29,12 @@ if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(keyDirectory, UnixFileMod
 builder.Services.AddDataProtection().SetApplicationName("Unasserted.Dispatch").PersistKeysToFileSystem(new DirectoryInfo(keyDirectory));
 builder.Services.AddHttpClient("openai", client => client.Timeout = TimeSpan.FromMinutes(2)).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 builder.Services.AddCors(o => o.AddDefaultPolicy(p => p.WithOrigins(uiOrigin).AllowAnyHeader().AllowAnyMethod().AllowCredentials()));
-builder.Services.AddSingleton<LocalAccess>(); builder.Services.AddSingleton<MailSettings>();
-builder.Services.AddSingleton<DispatchService>(); builder.Services.AddSingleton<ChatGptSession>();
-builder.Services.AddSingleton<ReplyWriter>(); builder.Services.AddSingleton<MailTransport>(); builder.Services.AddSingleton<InboxMonitor>();
+builder.Services.AddSingleton<LocalAccess>(); builder.Services.AddSingleton<ConnectionSettings>();
+builder.Services.AddTransient(sp => sp.GetRequiredService<ConnectionSettings>().Current.Service); builder.Services.AddSingleton<ChatGptSession>();
+builder.Services.AddSingleton<ReplyWriter>();
 builder.Services.AddHostedService<DispatchWorker>();
 var app = builder.Build();
-app.Services.GetRequiredService<MailSettings>().Validate();
+_ = app.Services.GetRequiredService<ConnectionSettings>();
 if (store.List().Count == 0) store.Create("My workspace");
 var owner = app.Services.GetRequiredService<LocalAccess>();
 var launchUrl = uiOrigin.TrimEnd('/') + "/#pair=" + owner.Bootstrap;
@@ -77,20 +77,27 @@ app.MapPost("/api/action", (JsonElement body, HttpContext ctx, LocalAccess acces
     var actor = access.Owner(ctx.Request); var input = body.TryGetProperty("input", out var value) ? value : JsonSerializer.SerializeToElement(new { });
     return Results.Json(service.Execute(Rules.Required(body, "workspaceId"), Rules.Required(body, "operation"), input, actor), DispatchStore.Json);
 });
-app.MapPost("/api/mail/test", async (HttpContext ctx, LocalAccess access, InboxMonitor inbox, CancellationToken ct) => {
-    access.Owner(ctx.Request); return Results.Json(await inbox.TestConnection(ct));
-});
-app.MapGet("/api/settings", (HttpContext ctx, LocalAccess access, MailSettings mail, ChatGptSession session) => {
-    access.Owner(ctx.Request); return Results.Json(new { app = store.Get("app", new AppSettings()), mail = mail.PublicStatus, chatGpt = session.Status,
-        aiPaused = store.Get("ai-paused", ""), mailStatus = store.Get("mail-status", "Inbox monitoring is off until explicitly configured."), grants = access.ListGrants(),
-        apiKeyConfigured = !string.IsNullOrEmpty(builder.Configuration["OpenAI:ApiKey"] ?? Environment.GetEnvironmentVariable("OPENAI_API_KEY")) }, DispatchStore.Json);
-});
-app.MapPut("/api/settings", (JsonElement body, HttpContext ctx, LocalAccess access) => {
+app.MapPost("/api/mail/test", async (HttpContext ctx, LocalAccess access, ConnectionSettings connections, CancellationToken ct) => {
     access.Owner(ctx.Request);
-    if (store.List().Any(h => store.Read(h.Id).ReplyJobs.Any(j => j.State == "Running"))) throw new DomainError("Wait for active drafting to finish before changing providers.", 409);
+    JsonElement? input = ctx.Request.HasJsonContentType() ? await ctx.Request.ReadFromJsonAsync<JsonElement>(ct) : null;
+    return Results.Json(await connections.Test(input, ct));
+});
+app.MapGet("/api/settings", (HttpContext ctx, LocalAccess access, ConnectionSettings connections, ChatGptSession session) => {
+    access.Owner(ctx.Request);
+    var profile = connections.Current;
+    var mail = profile.Mail;
+    return Results.Json(new { profile.Revision, profile.LocalMail, profile.LocalKey, mailbox = mail,
+        passwordConfigured = mail.Password.Length > 0, app = store.Get("app", new AppSettings()), mail = mail.PublicStatus, chatGpt = session.Status,
+        aiPaused = store.Get("ai-paused", ""), mailStatus = store.Get("mail-status", "Inbox monitoring is off until explicitly configured."), grants = access.ListGrants(),
+        apiKeyConfigured = profile.ApiKey != null }, DispatchStore.Json);
+});
+app.MapPut("/api/settings", async (JsonElement body, HttpContext ctx, LocalAccess access, ConnectionSettings connections, CancellationToken ct) => {
+    access.Owner(ctx.Request);
     var provider = Rules.Text(body, "aiProvider", 20, "Demo"); if (provider is not ("Demo" or "ChatGPT" or "OpenAI")) throw new DomainError("Unknown AI provider.");
     var mailbox = Rules.Text(body, "mailboxWorkspace"); if (mailbox.Length > 0) store.Read(mailbox);
-    var settings = new AppSettings(provider, Rules.Text(body, "model", 160), mailbox); store.Set("app", settings); store.Set("ai-paused", ""); return Results.Json(settings, DispatchStore.Json);
+    var settings = new AppSettings(provider, Rules.Text(body, "model", 160), mailbox);
+    await connections.Save(body, settings, ct);
+    return Results.Json(new { settings.AiProvider, settings.Model, settings.MailboxWorkspace, connections.Current.Revision }, DispatchStore.Json);
 });
 app.MapPost("/api/connections", (JsonElement body, HttpContext ctx, LocalAccess access) => {
     access.Owner(ctx.Request);

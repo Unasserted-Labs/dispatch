@@ -364,11 +364,46 @@ def run(app):
     print("PASS: real HTTP workflow, approval/release boundary, inbox/replies, scoped MCP, scheduling, SQLite rollback and restart recovery")
 
 
+def connection_settings(app):
+    def read():
+        return app.request("GET", "/api/settings")[1]
+
+    initial = read()
+    mailbox = dict(initial["mailbox"], smtpHost="smtp.example.invalid", imapHost="imap.example.invalid",
+                   username="studio", password="synthetic-pass-982", **{"from": "press@example.invalid"})
+    data = {"mail": mailbox, "revision": initial["revision"], "aiProvider": "Demo", "apiKey": "synthetic-key-521"}
+    app.request("PUT", "/api/settings", {**data, "mail": {**mailbox, "smtpPort": 70000}}, expected=400)
+    app.request("PUT", "/api/settings", {**data, "mail": {**mailbox, "liveSending": True}}, expected=400)
+    require(read()["revision"] == initial["revision"], "Failed save changed configuration")
+    response = app.request("PUT", "/api/settings", data)[1]
+    app.request("PUT", "/api/settings", data, expected=409)
+    current = read()
+    require(current["mail"]["from"] == mailbox["from"] and current["mail"]["mode"].startswith("Capture"),
+            "Settings did not update without restarting")
+    require(current["passwordConfigured"] and current["apiKeyConfigured"], "Secrets not saved")
+    app.request("POST", "/api/mail/test", {**current["mailbox"], "smtpHost": "other.example.invalid"}, expected=400)
+    app.request("PUT", "/api/settings", {"revision": current["revision"],
+                                        "mail": {**current["mailbox"], "displayName": "Studio"} })
+    app.stop()
+    for secret in (mailbox["password"], data["apiKey"]):
+        require(secret not in json.dumps([response, current]), "Secret in owner API response")
+        for path in [app.log_path, *app.data.glob("dispatch-v2.db*")]:
+            require(secret.encode() not in path.read_bytes(), "Plaintext credential persisted")
+    app.start()
+    current = read()
+    require(current["mailbox"]["displayName"] == "Studio" and current["passwordConfigured"] and
+            current["apiKeyConfigured"], "Restart or partial edit lost saved settings")
+    app.request("PUT", "/api/settings", {"revision": current["revision"], "clearApiKey": True,
+                                        "mail": {**current["mailbox"], "clearPassword": True}})
+    require(not read()["passwordConfigured"] and not read()["apiKeyConfigured"], "Secrets not cleared")
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="dispatch-smoke-") as directory:
         app = App(directory)
         try:
             run(app)
+            connection_settings(app)
         except Exception:
             if app.log_path.exists():
                 print("Server diagnostics:\n" + app.log_path.read_text()[-14000:])
