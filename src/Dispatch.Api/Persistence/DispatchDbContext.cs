@@ -60,7 +60,9 @@ internal sealed class DispatchDbContext(DbContextOptions<DispatchDbContext> opti
                 .OnDelete(DeleteBehavior.Restrict);
 
         model.Entity<Contact>().Property(c => c.Email).UseCollation("NOCASE");
-        model.Entity<Contact>().HasIndex("WorkspaceId", "Email").IsUnique();
+        model.Entity<Contact>().HasIndex("WorkspaceId", "Email").IsUnique().HasFilter("Email <> ''");
+        Link<ContactRoute, Contact>("ContactId");
+        model.Entity<ContactRoute>().HasIndex("WorkspaceId", "ContactId", "Kind", "Destination").IsUnique();
         model.Entity<ContactReviewDecision>().Property(x => x.Decision)
             .HasConversion(x => x.GetRawText(), x => JsonSerializer.Deserialize<JsonElement>(x, DispatchStore.Json));
         model.Ignore<ReviewEvidence>();

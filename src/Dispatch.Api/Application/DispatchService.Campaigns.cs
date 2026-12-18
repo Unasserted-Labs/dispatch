@@ -89,6 +89,7 @@ public sealed partial class DispatchService
         {
             if (w.Drafts.Any(d => d.CampaignId == campaign.Id && d.ContactId == contactId)) continue;
             var contact = Rules.Find(w.Contacts, contactId);
+            if (contact.Email.Length == 0) continue;
             var subject = Rules.Header(Rules.Expand(campaign.SubjectTemplate, contact));
             var thread = new Conversation { ContactId = contact.Id, CampaignId = campaign.Id, Subject = subject.Length == 0 ? campaign.Name : subject };
             w.Threads.Add(thread);
@@ -165,6 +166,7 @@ public sealed partial class DispatchService
     private static string[] ContactBlockers(Contact c)
     {
         var result = new List<string>();
+        if (c.Email.Length == 0) result.Add("manual_route");
         if (c.EvidenceHold) result.Add("conflicting_evidence");
         if (c.Suppressed) result.Add("suppressed");
         if (c.AddressStatus == "Invalid") result.Add("invalid_address");
@@ -175,6 +177,7 @@ public sealed partial class DispatchService
         return result.ToArray();
     }
     private static string BlockerStep(string code) => code switch {
+        "manual_route" => "Use the recorded manual route. No email destination.",
         "conflicting_evidence" => "Resolve contradictory evidence before outreach.",
         "suppressed" => "Respect suppression; only the owner can review whether it should be lifted.",
         "invalid_address" => "Correct and review the recipient address.",

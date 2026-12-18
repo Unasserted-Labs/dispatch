@@ -79,6 +79,7 @@ public sealed partial class DispatchService
         return new {
             c.Id, c.Version, c.Name, c.Language, c.RelationshipNotes, c.Summary, c.Suppressed, c.SubmissionPreference,
             c.SubmissionRestrictions, c.OutreachAuthorization,
+            c.Email, routes = w.ContactRoutes.Where(r => r.ContactId == c.Id).ToArray(),
             channels = channels.Take(20).ToArray(),
             samples = samples.Skip(offset).Take(10).ToArray(),
             nextOffset = (long)offset + 10 < samples.Length ? (int?)(offset + 10) : null,

@@ -38,6 +38,15 @@ def exercise(app):
     op("review_contacts", {"items": [{**ref(c), "outreachAuthorization": "Approved"}]}, 409, owner=True)
     require(not state()["deliveries"], "Conflicting evidence allowed a release")
 
+    manual = op("upsert_contacts", {"items": [
+        {"name": "Video", "platform": "Bilibili", "channelUrl": "https://example.invalid/channel"},
+        {"name": "Agency", "platform": "YouTube", "channelUrl": "https://example.invalid/video"}]})
+    method = {"contactId": manual[0]["id"], "kind": "WeChat", "destination": "example",
+              "source": "https://example.invalid/source"}
+    route = op("save_contact_route", method)
+    require(op("save_contact_route", method) == route, "Duplicate route")
+    require(op("get_creator_context", {"contactId": manual[0]["id"]})["routes"] == [route], "Route missing")
+    op("save_draft", {"contactId": manual[0]["id"], "subject": "test", "body": "test"}, 400)
 
 if __name__ == "__main__":
     with TemporaryDirectory() as directory:

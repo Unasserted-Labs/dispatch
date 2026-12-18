@@ -9,7 +9,7 @@ namespace Dispatch.Application;
 public sealed partial class DispatchService(DispatchStore store, MailSettings mail, Microsoft.AspNetCore.DataProtection.IDataProtectionProvider keyProtection)
 {
     private static readonly HashSet<string> Reads = ["list_contacts", "search_contacts", ..OutreachReads, "inventory_summary", "review_inbox", "list_filters", "list_folders", "list_campaigns", "list_threads", "get_context", "get_contact_context", "get_thread_messages", "list_drafts", "campaign_preview", "campaign_status", "get_campaign_status"];
-    private static readonly HashSet<string> AgentWrites = ["upsert_contact", "upsert_contacts", ..OutreachWrites, "save_filter", "create_campaign", "save_campaign", "prepare_campaign", "add_campaign_contacts", "remove_campaign_contacts", "upsert_campaign_drafts", "propose_contact_review", "save_draft", "create_drafts", "save_folder", "move_campaign"];
+    private static readonly HashSet<string> AgentWrites = ["upsert_contact", "upsert_contacts", ..OutreachWrites, "save_contact_route", "save_filter", "create_campaign", "save_campaign", "prepare_campaign", "add_campaign_contacts", "remove_campaign_contacts", "upsert_campaign_drafts", "propose_contact_review", "save_draft", "create_drafts", "save_folder", "move_campaign"];
     public static object Catalog => new {
         outreach = Dispatch.Integrations.OutreachTools.Examples, reads = Reads.Order().ToArray(), preparation = AgentWrites.Order().ToArray(),
         policy = "Agent connections are workspace-scoped. They cannot approve, send, release campaigns, change contact permission, access credentials, or enable a live provider. Imported research is a summary with source pointers, not a research corpus."
@@ -56,6 +56,7 @@ public sealed partial class DispatchService(DispatchStore store, MailSettings ma
     private object Mutate(Workspace w, string op, JsonElement p, Access a)
     {
         object result = op switch {
+            "save_contact_route" => SaveRoute(w, p, a),
             "upsert_contact" => UpsertContact(w, p, a),
             "upsert_contacts" => Batch(p, item => UpsertContact(w, item, a)),
             "save_filter" => SaveFilter(w, p),
@@ -127,6 +128,7 @@ public sealed partial class DispatchService(DispatchStore store, MailSettings ma
         var thread = Rules.Find(w.Threads, d.ThreadId); var recipient = Rules.Find(w.Contacts, thread.ContactId);
         var subject = Rules.Header(Rules.Text(p, "subject", 300, d.Subject)); var body = Rules.Text(p, "body", 30000, d.Body);
         if (created && (subject.Length == 0 || body.Length == 0)) throw new DomainError("subject and body are required for a new manual draft.");
+        if (recipient.Email.Length == 0) throw new DomainError("Manual route only. No email destination.");
         var schedule = Schedule(p, d.NotBefore);
         var changed = d.To != recipient.Email || d.Subject != subject || d.Body != body || d.ContextVersion != thread.Version || d.NotBefore != schedule || d.State == "Cancelled";
         if (!created && changed) { Rules.Invalidate(w, d); d.State = "Draft"; d.Version++; }

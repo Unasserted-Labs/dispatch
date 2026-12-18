@@ -54,7 +54,7 @@ public static class Rules
         if (!input.TryGetProperty("version", out var v) || v.ValueKind != JsonValueKind.Number || !v.TryGetInt32(out var expected) || expected != value.Version) throw new DomainError("This item changed. Refresh and review its latest version.", 409);
     }
     public static T Find<T>(IEnumerable<T> values, string id) where T : Record => values.SingleOrDefault(x => x.Id == id) ?? throw new DomainError("Item not found in this workspace.", 404);
-    public static bool Eligible(Contact c) => !c.EvidenceHold && !c.Suppressed && c.OutreachAuthorization == "Approved" && c.AddressStatus != "Invalid" &&
+    public static bool Eligible(Contact c) => c.Email.Length > 0 && !c.EvidenceHold && !c.Suppressed && c.OutreachAuthorization == "Approved" && c.AddressStatus != "Invalid" &&
         c.SubmissionPreference != "NoPitches" && (c.SubmissionPreference != "OptInOnly" || c.ContactBasis == "OptedIn");
     public static string Hash(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
     public static string ApprovalHash(Draft d, Contact c, Conversation t, string transportIdentity) => Hash(JsonSerializer.Serialize(new { hashVersion = 3, d.ReservationId, d.Id, d.Version, d.To, d.Subject, d.Body, d.NotBefore, d.ContextVersion, recipient = c.Email, policyVersion = c.PolicyVersion, threadVersion = t.Version, transportIdentity }));

@@ -329,6 +329,7 @@ export type DialogState =
 export type OpenDialog = (dialog: DialogState) => void;
 
 export const eligible = (c: Contact) =>
+  !!c.email &&
   !c.evidenceHold &&
   !c.suppressed &&
   c.addressStatus !== "Invalid" &&

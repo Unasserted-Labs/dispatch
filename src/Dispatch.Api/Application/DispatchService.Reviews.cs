@@ -20,8 +20,25 @@ public sealed partial class DispatchService
     {
         var id = Rules.Text(p, "id");
         var c = id.Length > 0 ? Rules.Find(w.Contacts, id) : null;
-        var email = Rules.Email(Rules.Text(p, "email", 254, c?.Email ?? ""));
-        c ??= w.Contacts.SingleOrDefault(x => x.Email.Equals(email, StringComparison.OrdinalIgnoreCase));
+        var url = Rules.Text(p, "channelUrl", 2000);
+        if (url.Length > 0) url = WebUrl(url);
+        var channel = w.CreatorChannels.FirstOrDefault(x => x.Url == url);
+        if (channel != null)
+        {
+            if (c != null && c.Id != channel.ContactId) throw new DomainError("Channel belongs to another creator.", 409);
+            c = Rules.Find(w.Contacts, channel.ContactId);
+        }
+        var email = Rules.Text(p, "email", 254, c?.Email ?? "");
+        if (email.Length > 0)
+        {
+            email = Rules.Email(email);
+            var match = w.Contacts.SingleOrDefault(x => x.Email == email);
+            if (c == null && match != null && url.Length > 0)
+                throw new DomainError("Shared address. Verify the creator before adding another channel.", 409);
+            c ??= match;
+        }
+        else if (c == null && url.Length == 0 || c?.Email.Length > 0)
+            throw new DomainError("Provide an email or a canonical channelUrl and platform. Existing email cannot be removed.");
         var created = c is null;
         c ??= new Contact();
         if (!created) Rules.Version(c, p);
@@ -39,8 +56,8 @@ public sealed partial class DispatchService
             c.SubmissionPreference = "Unknown";
             c.ReviewEvidence.Clear();
         }
-        if (w.Contacts.Any(x => x.Id != c.Id && x.Email.Equals(email, StringComparison.OrdinalIgnoreCase))) throw new DomainError("That email belongs to another contact.", 409);
-        if ((created || c.Email != email) && InboxRouting.PendingOptOut(w, email))
+        if (email.Length > 0 && w.Contacts.Any(x => x.Id != c.Id && x.Email.Equals(email, StringComparison.OrdinalIgnoreCase))) throw new DomainError("That email belongs to another contact.", 409);
+        if (email.Length > 0 && (created || c.Email != email) && InboxRouting.PendingOptOut(w, email))
         {
             c.Suppressed = true;
             c.SuppressionReason = "An earlier message awaiting routing contains a possible opt-out.";
@@ -61,6 +78,8 @@ public sealed partial class DispatchService
         if (basisChanged) { c.ReviewedBy = a.Actor; c.ReviewedAt = DateTimeOffset.UtcNow; }
         if (created) w.Contacts.Add(c);
         else FinishContactChange(w, c, before, policyBefore);
+        if (url.Length > 0 && channel == null)
+            w.CreatorChannels.Add(new() { ContactId = c.Id, Url = url, Platform = Rules.Required(p, "platform", 80), Language = c.Language });
         if (basisChanged) RecordReview(w, c, a);
         return c;
     }

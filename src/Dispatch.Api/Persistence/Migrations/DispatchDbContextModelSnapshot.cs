@@ -292,7 +292,8 @@ namespace Dispatch.Persistence.Migrations
                     b.HasKey("RowId");
 
                     b.HasIndex("WorkspaceId", "Email")
-                        .IsUnique();
+                        .IsUnique()
+                        .HasFilter("Email <> ''");
 
                     b.HasIndex("WorkspaceId", "RowId");
 
@@ -408,6 +409,60 @@ namespace Dispatch.Persistence.Migrations
                     b.HasIndex("WorkspaceId", "RowId");
 
                     b.ToTable("ContactReviewProposals", (string)null);
+                });
+
+            modelBuilder.Entity("Dispatch.Domain.ContactRoute", b =>
+                {
+                    b.Property<long>("RowId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ContactId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Destination")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Id")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Notes")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("WorkspaceId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("RowId");
+
+                    b.HasAlternateKey("WorkspaceId", "Id");
+
+                    b.HasIndex("WorkspaceId", "RowId");
+
+                    b.HasIndex("WorkspaceId", "ContactId", "Kind", "Destination")
+                        .IsUnique();
+
+                    b.ToTable("ContactRoutes", (string)null);
                 });
 
             modelBuilder.Entity("Dispatch.Domain.ContentSample", b =>
@@ -1770,6 +1825,22 @@ namespace Dispatch.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Dispatch.Domain.ContactRoute", b =>
+                {
+                    b.HasOne("Dispatch.Domain.Workspace", null)
+                        .WithMany("ContactRoutes")
+                        .HasForeignKey("WorkspaceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Dispatch.Domain.Contact", null)
+                        .WithMany()
+                        .HasForeignKey("WorkspaceId", "ContactId")
+                        .HasPrincipalKey("WorkspaceId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Dispatch.Domain.ContentSample", b =>
                 {
                     b.HasOne("Dispatch.Domain.Workspace", null)
@@ -2139,6 +2210,8 @@ namespace Dispatch.Persistence.Migrations
                     b.Navigation("ContactReviewHistory");
 
                     b.Navigation("ContactReviewProposals");
+
+                    b.Navigation("ContactRoutes");
 
                     b.Navigation("Contacts");
 
