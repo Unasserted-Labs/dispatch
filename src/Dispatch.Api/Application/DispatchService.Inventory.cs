@@ -34,7 +34,7 @@ public sealed partial class DispatchService
         var draft = Rules.Find(w.Drafts, Rules.Required(p, "draftId"));
         Rules.Version(draft, p);
         if (Rules.Protected(draft) || draft.State == "Queued" ||
-            w.Deliveries.Any(d => d.DraftId == draft.Id && d.State != "Cancelled"))
+            w.Deliveries.Any(d => d.DraftId == draft.Id && d.State is not ("Cancelled" or "Rejected")))
             throw new DomainError("A key tied to a delivery must stay assigned. Reconcile any uncertain submission manually.", 409);
 
         if (operation == "release_inventory")

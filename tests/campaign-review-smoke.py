@@ -184,6 +184,10 @@ def feature_checks(app):
     bob_draft = next(d for d in app.snapshot(w)["drafts"] if d["contactId"] == bob["id"])
     bob_draft = app.action(w, "save_draft", {"id": bob_draft["id"], "version": bob_draft["version"], "subject": "Transport identity review", "body": "Approved only for the current sender settings."})
     bob_draft = app.action(w, "approve_draft", {"id": bob_draft["id"], "version": bob_draft["version"]})
+    inbox = app.action(w, "save_draft", {"contactId": bob["id"], "subject": "Standalone", "body": "Unchanged message"})
+    selection = {"id": inbox["id"], "version": inbox["version"]}
+    inbox = app.action(w, "approve_draft", selection)
+    require(not current(app, w, "drafts", inbox["id"])["needsReapproval"], "Fresh approval shown as stale")
     app.stop()
     # Capture mode remains enforced; a transport identity change still needs fresh human approval.
     app.environment["Mail__SmtpPort"] = "2525"
@@ -194,6 +198,24 @@ def feature_checks(app):
     app.action(w, "queue_drafts", {"items": [{"id": bob_draft["id"], "version": bob_draft["version"]}]}, expected=409)
     refreshed = app.action(w, "approve_draft", {"id": bob_draft["id"], "version": bob_draft["version"]})
     require(refreshed["approvedHash"] != bob_draft["approvedHash"], "Owner reapproval must bind to the current transport identity")
+    require(current(app, w, "drafts", inbox["id"])["needsReapproval"], "Inbox must show stale sender approval")
+    app.action(w, "queue_drafts", {"items": [selection]}, expected=409)
+    renewed = app.action(w, "approve_draft", selection)
+    require(renewed["approvedHash"] != inbox["approvedHash"] and
+            not current(app, w, "drafts", inbox["id"])["needsReapproval"], "Reapprove unchanged inbox draft")
+
+    released = current(app, w, "campaigns", campaign["id"])
+    follow = {"campaignId": released["id"], "version": released["version"], "contactId": bob["id"],
+              "subject": "A new topic", "body": "Separate conversation"}
+    app.action(w, "start_campaign_conversation", follow, token=token, expected=403)
+    app.action(w, "start_campaign_conversation", dict(follow, contactId=carol["id"]), expected=409)
+    app.action(w, "start_campaign_conversation", dict(follow, version=0), expected=409)
+    separate = app.action(w, "start_campaign_conversation", follow)
+    require(separate["threadId"] != bob_draft["threadId"] and separate["state"] == "Draft" and
+            separate["campaignId"] == released["id"] and
+            current(app, w, "threads", separate["threadId"])["campaignId"] == released["id"] and
+            current(app, w, "drafts", refreshed["id"])["approvedHash"] == refreshed["approvedHash"] and
+            current(app, w, "campaigns", released["id"]) == released, "Conversation must preserve campaign and initial draft")
     print("PASS: explicit campaigns, evidence review, material approval changes, protected release, folders, composite filters and high-level MCP")
 
 

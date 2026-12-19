@@ -175,6 +175,7 @@ export interface Draft extends Entity {
   origin: string;
   state: string;
   contextVersion: number;
+  needsReapproval?: boolean;
   approvedHash: string | null;
   approvedBy: string | null;
   approvedAt: string | null;

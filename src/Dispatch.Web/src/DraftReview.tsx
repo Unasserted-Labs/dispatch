@@ -20,7 +20,7 @@ export function DraftReviewEditor({
   onApproved,
   onSkipped,
   compact = false,
-  needsReapproval = false,
+  needsReapproval = draft.needsReapproval ?? false,
 }: {
   draft: Draft;
   open: OpenDialog;

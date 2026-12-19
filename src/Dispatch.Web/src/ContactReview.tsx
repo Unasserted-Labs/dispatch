@@ -523,8 +523,8 @@ export function ContactReviewDialog({
     if (!items.length || changedContacts.length) return;
     if (
       await mutate(
-        "review_contacts",
-        { items },
+        contactIds.length === 1 ? "review_contact" : "review_contacts",
+        contactIds.length === 1 ? items[0] : { items },
         `${items.length} contact review${items.length === 1 ? "" : "s"} saved. Message approval remains separate.`,
       )
     )

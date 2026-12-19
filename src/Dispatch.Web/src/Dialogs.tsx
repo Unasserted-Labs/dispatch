@@ -719,20 +719,9 @@ function DraftDialog({
       if (
         campaign &&
         (await mutate(
-          "upsert_campaign_drafts",
-          {
-            campaignId: campaign.id,
-            version: campaign.version,
-            items: [
-              {
-                contactId,
-                subject,
-                body,
-                notBefore: schedule ? new Date(schedule).toISOString() : null,
-              },
-            ],
-          },
-          "Campaign draft saved for review.",
+          "start_campaign_conversation",
+          { ...input, campaignId: campaign.id, version: campaign.version },
+          "New conversation saved for review.",
         ))
       )
         onClose();
@@ -762,7 +751,7 @@ function DraftDialog({
     >
       <form onSubmit={(e) => submit(e, save)}>
         <div className="form-fields">
-          {!d && !thread ? (
+          {!d && !thread && !dialog.campaignId ? (
             <Field label="Recipient">
               <select
                 required

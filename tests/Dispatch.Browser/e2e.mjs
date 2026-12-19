@@ -127,6 +127,14 @@ try {
   await until(async () => (await current()).contacts.length === 1, 'Contact did not persist.');
   const contact = (await current()).contacts[0];
   assert.equal(contact.outreachAuthorization, 'Unreviewed');
+  // A correction on the profile is an individual owner decision.
+  for (const status of ['Invalid', 'Unverified']) {
+    await page.locator('.contact-inspector').getByRole('button', { name: 'Review contact', exact: true }).click();
+    await dialog().getByLabel('Address verification', { exact: true }).selectOption(status);
+    await dialog().getByRole('button', { name: 'Save review', exact: true }).click();
+    await dialog().waitFor({ state: 'hidden' });
+    assert.equal((await current()).contacts[0].addressStatus, status);
+  }
   await page.getByRole('button', { name: 'Add channel', exact: true }).click();
   await dialog().getByLabel('Platform', { exact: true }).fill('YouTube');
   await dialog().getByLabel('Channel URL', { exact: true }).fill('https://example.invalid/mira/channel');
