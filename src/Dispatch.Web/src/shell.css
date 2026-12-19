@@ -1,0 +1,66 @@
+/* Domain composition only. Shared shell/control declarations live in the ATLAS extracts. */
+.dispatch-shell > .sidebar { width:var(--sidebar-width); flex:0 0 var(--sidebar-width); }
+.dispatch-shell .sidebar > .new-topic-button { margin-bottom:10px; }
+.dispatch-shell .sidebar-bottom { margin-top:auto; }
+.dispatch-shell .conversation-sidebar { margin-left:0; margin-right:0; min-height:0; }
+.dispatch-shell .conversation-list { min-height:0; }
+.dispatch-shell .conversation-link { overflow:hidden; }
+.dispatch-shell .conversation-link > span:first-of-type { flex:1; }
+.dispatch-shell .conversation-row .tree-actions { opacity:0; flex:0 0 25px; padding:0; }
+.dispatch-shell .conversation-row:hover .tree-actions,.dispatch-shell .conversation-row:focus-within .tree-actions { opacity:1; }
+.folder-heading-actions { display:flex; gap:0; }
+.folder-heading-actions .icon-button { width:25px; height:26px; }
+.dispatch-shell .sidebar-section-label { align-items:center; }
+.folder-context-menu { position:fixed; z-index:90; right:auto; }
+.dispatch-shell .main-panel { min-height:0; overflow:hidden; }
+.dispatch-shell .page-body { padding:10px 20px 25px; }
+.dispatch-shell .topic-description { margin-top:8px; display:block; }
+.dispatch-shell .topic-actions { margin-left:auto; }
+.dispatch-shell .topic-actions .button { width:auto; }
+.dispatch-shell .notice { margin:12px 20px 0; flex-shrink:0; }
+.boot-screen .inline-note { max-width:600px; text-align:left; margin-bottom:20px; }
+.global-settings-layout { min-height:460px; }
+.global-settings-content > section { min-width:0; }
+.global-settings-content h2 { font-size:20px; font-weight:550; margin:0 0 10px; }
+.global-settings-content .section-title { flex-wrap:wrap; gap:12px; }
+.global-settings-content .section-title .button { margin-bottom:14px; }
+.global-settings-content .auth-card { margin:18px 0; }
+.dispatch-account-card > div { flex-wrap:wrap; }
+.dispatch-account-card > div:first-child { display:block; }
+.dispatch-account-card .eyebrow { margin:0 0 8px; }
+.dispatch-account-card h3 { font-size:17px; }
+.dispatch-account-actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:16px; }
+.dispatch-account-actions a { font-size:13px; display:inline-flex; align-items:center; gap:5px; }
+.global-settings-content .agent-grant-list { margin-top:20px; }
+.global-settings-content .agent-grant-heading { flex-wrap:wrap; }
+.global-settings-content .agent-grant-heading small { flex-basis:100%; }
+.global-settings-content .agent-grant > .button { margin:12px 0 0 8px; }
+.global-settings-content .agent-grant > .outline-pill { display:inline-flex; margin-top:12px; }
+.global-settings-content .theme-options button { flex-direction:row; }
+.global-settings-content .theme-options button small { margin-right:20px; }
+.dispatch-shell .modal:has(.global-settings-layout) { width:950px; }
+.resizable-panels { display:flex; min-width:0; gap:0; min-height:0; width:100%; }
+.resizable-list { flex:0 0 var(--list-width); width:var(--list-width); min-width:0; overflow:auto; }
+.resizable-detail { flex:1 1 auto; min-width:0; overflow:auto; }
+.resizable-detail .detail-panel { border-left:0; padding-left:20px; }
+.resizable-list > .thread-list { border-right:0; width:100%; height:100%; }
+.resizable-panels .chat-divider { display:flex; }
+.resizable-list > .table-scroll { min-width:0; }
+@media(min-width:761px){.sidebar-resize { display:flex; flex-basis:8px; width:8px; }.dispatch-shell.sidebar-collapsed > .sidebar-resize { display:none; }}
+@media(max-width:1140px){.resizable-panels { display:grid; grid-template-columns:minmax(0,1fr); }.resizable-panels .chat-divider { display:none; }.resizable-list,.resizable-detail { width:100%; max-width:100%; flex:auto; }.resizable-detail .detail-panel { padding:20px 0; border-top:1px solid var(--line); }.resizable-list > .thread-list { max-height:320px; }}
+@media(max-width:760px){
+  .dispatch-shell > .sidebar { width:285px; flex-basis:285px; }
+  .sidebar-resize { display:none; }
+  .dispatch-shell .sidebar-scrim { display:block; }
+  .dispatch-shell .primary-navigation { gap:2px; }
+  .dispatch-shell .primary-navigation button { padding:8px 9px; font-size:14px; }
+  .dispatch-shell .primary-navigation button svg { display:none; }
+  .dispatch-shell .workspace-chrome { padding:0 12px; gap:6px; }
+  .dispatch-shell .topbar-actions { gap:4px; }
+  .dispatch-shell .topbar-actions > .badge { display:none; }
+  .dispatch-shell .page-body { padding:6px 16px 22px; }
+  .dispatch-shell .topic-heading-toolbar { flex-wrap:wrap; }
+  .dispatch-shell .conversation-row .tree-actions { opacity:1; }
+  .dispatch-shell .topic-actions .button { font-size:13px; }
+  .global-settings-content .theme-options button { flex-wrap:wrap; }
+}

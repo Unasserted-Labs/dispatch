@@ -1,0 +1,22 @@
+/* DISPATCH-specific adapters. Visual primitives are extracted from ATLAS in the web app. */
+:root { --raised:var(--panel-raised); --soft:var(--line-soft); --secondary:var(--secondary-text); --onaccent:var(--on-accent); }
+.field { display:flex; flex-direction:column; gap:8px; color:var(--secondary-text); font-size:14px; min-width:0; }
+.field-label { font-weight:500; }
+.field small { color:var(--muted); font-size:13px; line-height:1.7; }
+.field input:not([type=checkbox]),.field textarea,.field select { width:100%; border:1px solid var(--line); border-radius:6px; padding:11px 12px; font-size:15px; color:var(--text); background:var(--panel); line-height:1.6; }
+.field textarea { resize:vertical; min-height:70px; }
+.form-row { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }
+.check-row { display:flex; gap:9px; align-items:center; color:var(--secondary-text); font-size:14px; line-height:1.7; }
+.check-row input { width:17px; height:17px; margin:0; accent-color:var(--accent); }
+.badge { display:inline-flex; align-items:center; line-height:1.4; padding:3px 7px; font-size:12px; letter-spacing:0; }
+.badge.good { color:var(--text); background:var(--panel-raised); }
+.badge.warning { color:var(--text); border-style:dashed; }
+.button > svg { width:16px; height:16px; flex-shrink:0; }
+.button.icon-button { width:32px; height:32px; min-height:32px; padding:6px; border:0; }
+.button.danger { border-style:dashed; }
+.inline-note { padding:13px 15px; background:var(--panel-raised); border:1px solid var(--line); border-radius:7px; color:var(--secondary-text); font-size:14px; line-height:1.7; }
+.inline-note p { margin:5px 0; }
+.inline-note a,.source-links a { text-decoration:underline; text-underline-offset:3px; }
+pre,code { font-family:ui-monospace,SFMono-Regular,Consolas,monospace; }
+pre { overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; }
+@media(max-width:480px){.form-row { grid-template-columns:1fr; }}
