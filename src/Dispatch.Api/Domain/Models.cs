@@ -146,6 +146,8 @@ public sealed partial class Draft : Record
     public string Origin { get; set; } = "Manual";
     public string State { get; set; } = "Draft";
     public int ContextVersion { get; set; }
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+    public bool NeedsReapproval { get; set; }
     public string? ApprovedHash { get; set; }
     public string? ApprovedBy { get; set; }
     public DateTimeOffset? ApprovedAt { get; set; }

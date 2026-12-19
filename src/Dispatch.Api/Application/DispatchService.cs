@@ -26,7 +26,11 @@ public sealed partial class DispatchService(DispatchStore store, MailSettings ma
         if (Reads.Contains(operation)) return Read(store.Read(workspaceId), operation, input, access);
         if (operation == "snapshot")
         {
-            Owner(access); return store.Read(workspaceId);
+            Owner(access);
+            var snapshot = store.Read(workspaceId);
+            foreach (var draft in snapshot.Drafts.Where(d => d.State == "Approved"))
+                draft.NeedsReapproval = draft.ApprovedHash != Fingerprint(snapshot, draft);
+            return snapshot;
         }
         if (!access.Owner && (!access.CanWrite || !AgentWrites.Contains(operation))) throw new DomainError("This operation requires the owner in the DISPATCH UI.", 403);
         var result = store.Update(workspaceId, w => Mutate(w, operation, input, access));
@@ -84,6 +88,7 @@ public sealed partial class DispatchService(DispatchStore store, MailSettings ma
             "remove_campaign_contacts" => ChangeCampaignContacts(w, p, false),
             "upsert_campaign_drafts" => UpsertCampaignDrafts(w, p),
             "prepare_campaign" => Prepare(w, p),
+            "start_campaign_conversation" => StartCampaignConversation(w, p, a),
             "save_draft" => SaveDraft(w, p),
             "create_drafts" => Batch(p, item => SaveDraft(w, item)),
             "approve_draft" => Approve(w, p, a),
@@ -128,7 +133,21 @@ public sealed partial class DispatchService(DispatchStore store, MailSettings ma
         if (!p.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array || items.GetArrayLength() is < 1 or > 200) throw new DomainError("Provide 1–200 items. The batch succeeds or fails together.");
         return items.EnumerateArray().Select(item => item.ValueKind == JsonValueKind.Object ? action(item) : throw new DomainError("Each item must be a JSON object.")).ToArray();
     }
-    private static Draft SaveDraft(Workspace w, JsonElement p)
+    private static Draft StartCampaignConversation(Workspace w, JsonElement p, Access access)
+    {
+        Owner(access);
+        var campaign = Rules.Find(w.Campaigns, Rules.Required(p, "campaignId"));
+        Rules.Version(campaign, p);
+        var contactId = Rules.Required(p, "contactId");
+        if (campaign.State == "Archived" || !campaign.ContactIds.Contains(contactId) ||
+            !w.Threads.Any(t => t.CampaignId == campaign.Id && t.ContactId == contactId))
+            throw new DomainError("Choose an existing conversation contact in a non-archived campaign.", 409);
+        if (p.TryGetProperty("id", out _) || p.TryGetProperty("threadId", out _) || p.TryGetProperty("parentThreadId", out _))
+            throw new DomainError("A new conversation cannot target an existing draft or thread.");
+        return SaveDraft(w, p, campaign.Id);
+    }
+
+    private static Draft SaveDraft(Workspace w, JsonElement p, string? newCampaignId = null)
     {
         var id = Rules.Text(p, "id"); Draft d; var created = id.Length == 0;
         if (id.Length > 0)
@@ -145,7 +164,7 @@ public sealed partial class DispatchService(DispatchStore store, MailSettings ma
                 var parentId = Rules.Text(p, "parentThreadId");
                 var parent = parentId.Length > 0 ? Rules.Find(w.Threads, parentId) : null;
                 if (parent is not null && parent.ContactId != contact.Id) throw new DomainError("A conversation branch must belong to the same contact.");
-                t = new() { ContactId = contact.Id, Subject = Rules.Header(Rules.Required(p, "subject", 300)), ParentThreadId = parent?.Id, CampaignId = parent?.CampaignId }; w.Threads.Add(t);
+                t = new() { ContactId = contact.Id, Subject = Rules.Header(Rules.Required(p, "subject", 300)), ParentThreadId = parent?.Id, CampaignId = newCampaignId ?? parent?.CampaignId }; w.Threads.Add(t);
             }
             else t = Rules.Find(w.Threads, threadId);
             d = new() { ThreadId = t.Id, ContactId = t.ContactId, CampaignId = t.CampaignId }; w.Drafts.Add(d);

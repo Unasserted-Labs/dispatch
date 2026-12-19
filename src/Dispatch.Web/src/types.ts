@@ -175,6 +175,7 @@ export interface Draft extends Entity {
   origin: string;
   state: string;
   contextVersion: number;
+  needsReapproval?: boolean;
   approvedHash: string | null;
   approvedBy: string | null;
   approvedAt: string | null;
@@ -343,6 +344,7 @@ export type DialogState =
       contactId?: string;
       campaignId?: string;
       thread?: Conversation;
+      newConversation?: boolean;
       branch?: boolean;
     }
   | { kind: "release"; drafts: Draft[]; campaign?: Campaign }

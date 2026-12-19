@@ -321,7 +321,7 @@ export function InboxView({
             open(
               selectedThread
                 ? { kind: "draft", thread: selectedThread }
-                : { kind: "draft", contactId: contact.id, campaignId },
+                : { kind: "draft", contactId: contact.id, campaignId, newConversation: true },
             )
           }
         >

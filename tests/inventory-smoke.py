@@ -5,6 +5,8 @@ from email import policy
 from email.parser import BytesParser
 import json
 import shutil
+import datetime as dt
+import sqlite3
 import tempfile
 
 from smoke import App, eventually, require
@@ -63,6 +65,31 @@ def exercise(app):
     snapshot = json.dumps(app.snapshot(w))
     require(all(word not in snapshot for word in ("SIMULATED-", "ciphertext", "fingerprint", "inventorySalt")),
             "No secret material belongs in snapshots")
+    # Seed the durable worker outcomes without submitting a key to a live mailbox.
+    due = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=2)).isoformat()
+    held = app.action(w, "save_draft", {"id": held["id"], "version": held["version"], "notBefore": due})
+    selection = {"id": held["id"], "version": held["version"]}
+    app.action(w, "approve_draft", selection)
+    attempt = app.action(w, "queue_drafts", {"items": [selection]})[0]
+    for outcome in ("Unknown", "Rejected"):
+        app.stop()
+        db = sqlite3.connect(app.data / "dispatch-v2.db")
+        try:
+            with db:
+                db.execute("UPDATE Deliveries SET State=? WHERE Id=?", (outcome, attempt["id"]))
+                db.execute("UPDATE Drafts SET State='Draft', ApprovedHash=NULL, Version=Version+1 WHERE Id=?", (held["id"],))
+        finally:
+            db.close()
+        app.start()
+        latest = next(d for d in app.snapshot(w)["drafts"] if d["id"] == held["id"])
+        args = {"draftId": latest["id"], "version": latest["version"]}
+        if outcome == "Unknown":
+            app.action(w, "release_inventory", args, expected=409)
+        else:
+            released = app.action(w, "release_inventory", args)
+            require(not released["reservationId"], "Definitive refusal must permit release")
+    cleared = app.action(w, "save_draft", {"id": released["id"], "version": released["version"], "notBefore": None})
+    held = reserve(cleared)[1]
     app.stop()
     backup = app.directory / "inventory-backup"
     shutil.copytree(app.data, backup)
@@ -71,7 +98,7 @@ def exercise(app):
     app.start()
     approval = app.action(w, "approve_draft", {"id": held["id"], "version": held["version"]})
     delivery = app.action(w, "queue_drafts", {"items": [{"id": held["id"], "version": approval["version"]}]})[0]
-    eventually(lambda: app.snapshot(w)["deliveries"][0]["state"] == "Captured", "Restored test key must reach Capture")
+    eventually(lambda: any(d["id"] == delivery["id"] and d["state"] == "Captured" for d in app.snapshot(w)["deliveries"]), "Restored test key must reach Capture")
     eml = app.data / "captured-mail" / (delivery["id"] + ".eml")
     text = BytesParser(policy=policy.default).parsebytes(eml.read_bytes()).get_content()
     require("SIMULATED-" in text and "[reserved Steam key]" not in text, "Synthetic key substitution failed")
