@@ -344,6 +344,7 @@ export type DialogState =
       contactId?: string;
       campaignId?: string;
       thread?: Conversation;
+      newConversation?: boolean;
       branch?: boolean;
     }
   | { kind: "release"; drafts: Draft[]; campaign?: Campaign }

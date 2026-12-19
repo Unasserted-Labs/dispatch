@@ -716,15 +716,20 @@ function DraftDialog({
       const campaign = workspace.campaigns.find(
         (c) => c.id === dialog.campaignId,
       );
-      if (
-        campaign &&
-        (await mutate(
-          "start_campaign_conversation",
-          { ...input, campaignId: campaign.id, version: campaign.version },
-          "New conversation saved for review.",
-        ))
-      )
-        onClose();
+      if (!campaign) return;
+      const target = { campaignId: campaign.id, version: campaign.version };
+      const saved = dialog.newConversation
+        ? await mutate(
+            "start_campaign_conversation",
+            { ...input, ...target },
+            "New conversation saved for review.",
+          )
+        : await mutate(
+            "upsert_campaign_drafts",
+            { ...target, items: [input] },
+            "Campaign draft saved for review.",
+          );
+      if (saved) onClose();
     } else if (await mutate("save_draft", input, "Draft saved for review."))
       onClose();
   }

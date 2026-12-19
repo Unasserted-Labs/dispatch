@@ -275,6 +275,14 @@ async function completeCampaignFlow({ page, dialog, navigate, command, current, 
   assert.deepEqual(state.campaigns[0].contactIds, [contact.id]);
   assert.equal(state.savedFilters.length, 0, 'Campaigns must not require a saved filter.');
   assert.equal(state.drafts.length, 0);
+  await page.getByRole('tab', { name: /^Review/ }).click();
+  await page.getByRole('button', { name: 'Write campaign draft', exact: true }).click();
+  await dialog().getByLabel('Subject', { exact: true }).fill('First topic');
+  await dialog().getByLabel('Message', { exact: true }).fill('Initial outreach');
+  await dialog().getByRole('button', { name: 'Save draft', exact: true }).click();
+  await dialog().waitFor({ state: 'hidden' });
+  assert.equal((await current()).drafts[0].campaignId, campaignId);
+  await page.getByRole('tab', { name: /^Overview/ }).click();
   await page.getByRole('button', { name: 'Prepare missing drafts', exact: true }).click();
   await until(async () => (await current()).drafts.length === 1, 'Unreviewed member must receive a draft.');
   await page.getByRole('tab', { name: /^Review/ }).click();
