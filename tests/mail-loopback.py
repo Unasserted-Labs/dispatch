@@ -187,7 +187,7 @@ class LoopbackApp(App):
 def message(sender, recipient, body, message_id, parent=None, subtype="plain"):
     mime = EmailMessage(policy=email.policy.SMTP)
     mime["From"], mime["To"] = sender, recipient
-    mime["Subject"], mime["Message-ID"] = "Re: Degenerate Wizard", f"<{message_id}@studio.invalid>"
+    mime["Subject"], mime["Message-ID"] = "Re: Paper Harbor", f"<{message_id}@studio.invalid>"
     if parent:
         mime["In-Reply-To"] = mime["References"] = parent
     mime.set_content(body, subtype=subtype)
@@ -203,7 +203,7 @@ def exercise(app, folders):
     probe = app.request("POST", "/api/mail/test", candidate)[1]
     require("No message sent" in probe["detail"] and not app.sends, "Candidate test sent mail")
     require(app.request("GET", "/api/settings")[1]["revision"] == profile["revision"], "Test persisted changes")
-    workspace = app.request("POST", "/api/workspaces", {"name": "HotBoxed Studios"})[1]["id"]
+    workspace = app.request("POST", "/api/workspaces", {"name": "Example Studio"})[1]["id"]
     action = lambda op, data: app.action(workspace, op, data)
     state = lambda: app.snapshot(workspace)
     app.request("PUT", "/api/settings", {"aiProvider": "Demo", "mailboxWorkspace": workspace, "mail": candidate, "confirmLive": True})
@@ -217,7 +217,7 @@ def exercise(app, folders):
     require(not state()["messages"], "First poll imported old mail")
 
     def queue(**fields):
-        draft = action("save_draft", {"subject": "Degenerate Wizard", **fields})
+        draft = action("save_draft", {"subject": "Paper Harbor", **fields})
         selected = {"id": draft["id"], "version": draft["version"]}
         action("approve_draft", selected)
         delivery = action("queue_drafts", {"items": [selected]})[0]
@@ -295,14 +295,14 @@ def campaign(app, folders, action, state):
          "contactBasis": "Invited", "outreachAuthorization": "Approved",
          "reviewEvidence": [{"url": "https://example.invalid/press", "note": "Invites previews."}]}
         for c in contacts]})
-    product = action("save_product", {"name": "Degenerate Wizard", "approved": True,
-                     "storeUrl": "https://example.invalid/wizard", "facts": "Synthetic test."})
+    product = action("save_product", {"name": "Paper Harbor", "approved": True,
+                     "storeUrl": "https://example.invalid/game", "facts": "Synthetic test."})
     wave = action("create_campaign", {"name": "TLS preview", "contactIds": [c["id"] for c in contacts],
-                  "subjectTemplate": "Degenerate Wizard", "bodyTemplate": "Hello {{name}}!"})
+                  "subjectTemplate": "Paper Harbor", "bodyTemplate": "Hello {{name}}!"})
     scope = {"campaignId": wave["id"]}
     wave = action("assign_product", {**scope, "version": wave["version"], "productId": product["id"]})
     action("prepare_campaign", {**scope, "version": wave["version"]})
-    footer = "HotBoxed Studios · 123 Test Street · Reply STOP to opt out."
+    footer = "Example Studio · 123 Test Street · Reply STOP to opt out."
     action("save_mail_policy", {"version": 0, "footer": footer})
     preview = action("preview_release", scope)
     require({r["to"] for r in preview["rows"] if not r["reason"]} == set(WAVE), "Expected ten reviewed contacts")

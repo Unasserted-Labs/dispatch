@@ -204,7 +204,7 @@ function ContactDialog({
               hint="Separate interests with commas."
             >
               <input
-                placeholder="action, roguelite"
+                placeholder="action, puzzle"
                 value={form.genres}
                 onChange={(e) => set("genres", e.target.value)}
               />

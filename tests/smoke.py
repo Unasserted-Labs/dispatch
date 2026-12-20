@@ -209,7 +209,7 @@ def run(app):
     other = app.request("POST", "/api/workspaces", {"name": "Private workspace"})[1]["id"]
     app.action(other, "upsert_contact", {"name": "Private person", "email": "private@example.invalid", "summary": "OTHER_WORKSPACE_SECRET"})
     app.action(workspace, "save_workspace", {"name": "Launch campaign", "instructions": "Offer a preview; do not promise payments."})
-    contact = app.action(workspace, "upsert_contact", {"name": "Aya", "email": "aya@example.invalid", "language": "ja", "region": "Japan", "tags": ["creator"], "genres": ["roguelite"], "summary": "Publishes roguelite videos.", "relationshipNotes": "Prefers short emails.", "sources": ["https://example.invalid/contact"], "contactBasis": "Invited", "basisNote": "Published invitation to submit relevant games."})
+    contact = app.action(workspace, "upsert_contact", {"name": "Aya", "email": "aya@example.invalid", "language": "ja", "region": "Japan", "tags": ["creator"], "genres": ["puzzle"], "summary": "Publishes puzzle videos.", "relationshipNotes": "Prefers short emails.", "sources": ["https://example.invalid/contact"], "contactBasis": "Invited", "basisNote": "Published invitation to submit relevant games."})
     contact_id = contact["id"]
     campaign = app.action(workspace, "create_campaign", {"name": "Preview launch", "contactIds": [contact_id], "instructions": "Offer optional access.", "subjectTemplate": "Preview for {{name}}", "bodyTemplate": "Hi {{name}}, here is an optional preview for {{region}}."})
     preview = app.action(workspace, "campaign_preview", {"campaignId": campaign["id"]})
@@ -256,7 +256,7 @@ def run(app):
     require(len(files) == 1, "Exactly one capture must exist after idempotent release")
     message = email.message_from_bytes(files[0].read_bytes(), policy=email.policy.default)
     require(message["To"] == contact["email"] and "Revised invitation" in message.get_content(), "Capture must contain the approved recipient and body")
-    late_contact = app.action(workspace, "upsert_contact", {"name": "Late member", "email": "late@example.invalid", "language": "ja", "tags": ["creator"], "genres": ["roguelite"], "contactBasis": "Invited", "basisNote": "Published submissions invitation."})
+    late_contact = app.action(workspace, "upsert_contact", {"name": "Late member", "email": "late@example.invalid", "language": "ja", "tags": ["creator"], "genres": ["puzzle"], "contactBasis": "Invited", "basisNote": "Published submissions invitation."})
     require(app.action(workspace, "campaign_status", {"campaignId": campaign["id"]})["recipients"] == 1, "A prepared audience must not silently expand")
 
     scheduled_at = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(minutes=20)).isoformat()

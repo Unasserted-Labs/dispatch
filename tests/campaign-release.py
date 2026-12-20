@@ -1,4 +1,4 @@
-"""Degenerate Wizard rehearsal. Isolated V2 store, synthetic contacts, capture transport."""
+"""Paper Harbor rehearsal. Isolated V2 store, synthetic contacts, capture transport."""
 from collections import Counter
 from email import policy
 from email.parser import BytesParser
@@ -16,7 +16,7 @@ def rehearse(app):
     def workspace(name):
         return app.request("POST", "/api/workspaces", {"name": name})[1]["id"]
 
-    w = workspace("HotBoxed Studios")
+    w = workspace("Example Studio")
     other = workspace("Unrelated studio")
     token = app.request("POST", "/api/connections", {
         "workspaceId": w, "name": "Research", "canWrite": True
@@ -45,17 +45,17 @@ def rehearse(app):
         op("simulate_inbound", {"from": contact["email"], "subject": "Earlier thread",
                                 "body": "Previously contacted", "automatic": True})
 
-    game = op("save_product", {"name": "Degenerate Wizard", "approved": True, "languages": languages,
-              "storeUrl": "https://store.steampowered.com/app/5789950/",
+    game = op("save_product", {"name": "Paper Harbor", "approved": True, "languages": languages,
+              "storeUrl": "https://example.invalid/game",
               "facts": "Synthetic rehearsal. Release, pricing, demo and keys are unconfirmed."})
     wave = op("create_campaign", {"name": "Creator preview", "contactIds": [c["id"] for c in contacts],
-              "subjectTemplate": "Degenerate Wizard", "bodyTemplate": "Hi {{name}} • テスト"}, agent=True)
+              "subjectTemplate": "Paper Harbor", "bodyTemplate": "Hi {{name}} • テスト"}, agent=True)
     scope = {"campaignId": wave["id"]}
     wave = op("assign_product", {**scope, "version": wave["version"], "productId": game["id"]})
     wave = op("prepare_campaign", {**scope, "version": wave["version"]}, agent=True)
     require(wave == op("prepare_campaign", {**scope, "version": wave["version"]}, agent=True),
             "Preparation must be repeatable")
-    footer = "HotBoxed Studios · Reply STOP to opt out."
+    footer = "Example Studio · Reply STOP to opt out."
     op("save_mail_policy", {"version": 0, "footer": "AAA11-BBB22-CCC33"}, 400)
     rule = op("save_mail_policy", {"version": 0, "paused": True, "dailyLimit": 25, "footer": footer})
 
@@ -103,7 +103,7 @@ def rehearse(app):
              ("No thanks", "Declined"), ("Away", "Automatic"), ("youtube.com/watch?v=test", "Coverage")]
     for i, (body, intent) in enumerate(cases):
         address = contacts[i]["email"]
-        event = {"from": address, "body": body, "subject": "Re: Degenerate Wizard",
+        event = {"from": address, "body": body, "subject": "Re: Paper Harbor",
                  "messageId": f"reply{i}@example.invalid", "externalId": f"reply{i}",
                  "inReplyTo": outbound[address]["messageId"], "automatic": intent == "Automatic"}
         result = op("simulate_inbound", event)

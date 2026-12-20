@@ -16,7 +16,7 @@ def exercise(app):
     app.start()
     w = app.request("POST", "/api/workspaces", {"name": "Inventory"})[1]["id"]
     token = app.request("POST", "/api/connections", {"workspaceId": w, "name": "Inventory observer", "canWrite": True})[1]["token"]
-    product = app.action(w, "save_product", {"name": "Wizard", "storeUrl": "https://example.invalid/game", "facts": "Slot spells.", "approved": True})
+    product = app.action(w, "save_product", {"name": "Paper Harbor", "storeUrl": "https://example.invalid/game", "facts": "Route boats.", "approved": True})
     product_id = product["id"]
     batch = dict(productId=product_id, label="Test key", package="Preview", synthetic=True, count=1)
     app.action(w, "import_inventory", batch, expected=403, token=token)

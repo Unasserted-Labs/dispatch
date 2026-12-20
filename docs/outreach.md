@@ -8,7 +8,7 @@ In Products, record the game's name, store link, language list, public facts and
 
 ## Example agent assignment
 
-> Use Dispatch to prepare a Degenerate Wizard preview for review. First inspect the workspace and look for existing contacts. Find creators with recent videos about Slots & Daggers, CloverPit or Megabonk. For each suitable creator, record the actual source URL, title, observed views and publication date. Document the submission preferences separately, including any restrictions on generated artwork. Use a specific reference in a short pitch in their language, include an English summary, and offer a key on request. Stop after ten new drafts. Report exclusions and leave everything unsent.
+> Use Dispatch to prepare a Paper Harbor preview for review. First inspect the workspace and look for existing contacts. Find creators with recent videos about games similar to the approved product. For each suitable creator, record the actual source URL, title, observed views and publication date. Document the submission preferences separately, including any restrictions on generated artwork. Use a specific reference in a short pitch in their language, include an English summary, and offer a key on request. Stop after ten new drafts. Report exclusions and leave everything unsent.
 
 ## Workflow
 
@@ -35,7 +35,7 @@ These inputs use synthetic addresses and placeholder IDs. Replace them with IDs 
     "language": "ja",
     "samples": [{
       "url": "https://example.invalid/video",
-      "title": "Slots & Daggers",
+      "title": "Puzzle Islands",
       "publishedAt": "2026-12-01T08:00:00Z",
       "views": 2500
     }]
@@ -56,8 +56,8 @@ These inputs use synthetic addresses and placeholder IDs. Replace them with IDs 
     "contactId": "CONTACT",
     "contentId": "SAMPLE",
     "subject": "ゲームのご紹介",
-    "body": "Slots & Daggersの動画を拝見しました。スロットで魔法が決まるDegenerate Wizardにご興味があれば、Steamキーをお送りします。HotBoxed Studios",
-    "summary": "References Slots & Daggers and offers a Steam key on request."
+    "body": "『Puzzle Islands』の動画を拝見しました。船の航路をつなぐパズルゲーム『Paper Harbor』にご興味があれば、Steamキーをお送りします。Example Studio",
+    "summary": "References Puzzle Islands and offers a Steam key on request."
   }]
 }
 ```

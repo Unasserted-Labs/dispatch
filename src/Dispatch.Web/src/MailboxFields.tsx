@@ -57,7 +57,7 @@ export function MailboxFields({
       </p>
       <div className="field-grid">
         {field("from", "Sender email", "press@studio.com")}
-        {field("displayName", "Sender name", "HotBoxed Studios")}
+        {field("displayName", "Sender name", "Your organization")}
         {field("username", "Mailbox username", "press@studio.com")}
         <Field label="Mailbox password">
           <input

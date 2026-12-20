@@ -118,8 +118,8 @@ try {
   await dialog().getByLabel('Email', { exact: true }).fill('mira@example.invalid');
   await dialog().getByLabel('Language', { exact: true }).fill('ja');
   await dialog().getByLabel('Region', { exact: true }).fill('Japan');
-  await dialog().getByLabel('Tags', { exact: true }).fill('creator, YouTube, roguelite');
-  await dialog().getByLabel('Research summary', { exact: true }).fill('Covers independent roguelites. Public professional address; submission policy not stated.');
+  await dialog().getByLabel('Tags', { exact: true }).fill('creator, YouTube, puzzle');
+  await dialog().getByLabel('Research summary', { exact: true }).fill('Covers independent puzzle games. Public professional address; submission policy not stated.');
   await dialog().getByLabel('Source links', { exact: true }).fill('https://example.invalid/mira/contact');
   await dialog().getByLabel('Relationship notes', { exact: true }).fill('English review copy: Would you like to try our game?');
   await dialog().getByRole('button', { name: 'Create contact', exact: true }).click();
@@ -143,13 +143,13 @@ try {
   assert.equal((await current()).creatorChannels[0].contactId, contact.id);
   await page.locator('.outreach-channel summary').click();
   await page.getByRole('button', { name: 'Add content sample' }).click();
-  await dialog().getByLabel('Content title').fill('Roguelite review');
+  await dialog().getByLabel('Content title').fill('Puzzle review');
   await dialog().getByLabel('Content URL').fill('https://example.invalid/mira/sample');
   await dialog().getByLabel('View count').fill('1234');
   await dialog().getByLabel('Published').fill('2026-12-10');
   await dialog().getByRole('button', { name: 'Save evidence' }).click();
   await dialog().waitFor({ state: 'hidden' });
-  await page.getByRole('link', { name: 'Roguelite review' }).waitFor();
+  await page.getByRole('link', { name: 'Puzzle review' }).waitFor();
   await page.getByLabel('Filter language', { exact: true }).selectOption('ja');
   await page.getByLabel('Filter region', { exact: true }).selectOption('Japan');
   await page.getByLabel('Add tag filter', { exact: true }).selectOption('creator');
@@ -159,9 +159,9 @@ try {
 
   await navigate('Products');
   await page.getByRole('button', { name: 'Add product', exact: true }).click();
-  await dialog().getByLabel('Product name', { exact: true }).fill('Degenerate Wizard');
+  await dialog().getByLabel('Product name', { exact: true }).fill('Paper Harbor');
   await dialog().getByLabel('Store URL', { exact: true }).fill('https://example.invalid/game');
-  await dialog().getByLabel('Product facts', { exact: true }).fill('Cast spells by spinning reels.');
+  await dialog().getByLabel('Product facts', { exact: true }).fill('Route boats through a harbor.');
   await dialog().getByLabel('Approve this revision for outreach').check();
   await dialog().getByRole('button', { name: 'Save product' }).click();
   await dialog().waitFor({ state: 'hidden' });
@@ -183,7 +183,7 @@ try {
   await page.locator('.outreach-totals').getByText('23', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'Record coverage' }).click();
   await dialog().getByLabel('Creator', { exact: true }).selectOption({ index: 1 });
-  await dialog().getByLabel('Title').fill('Wizard review');
+  await dialog().getByLabel('Title').fill('Puzzle review');
   await dialog().getByLabel('Source URL').fill('https://example.invalid/creator/review');
   await dialog().getByLabel('Views').fill('879');
   await dialog().getByRole('button', { name: 'Verify coverage' }).click();
@@ -336,7 +336,7 @@ async function completeCampaignFlow({ page, dialog, navigate, command, current, 
   state = await current();
   const hash = state.drafts[0].approvedHash;
   await command('upsert_contact', { id: contact.id, version: state.contacts[0].version,
-    tags: ['creator', 'YouTube', 'roguelite', 'Tier A'],
+    tags: ['creator', 'YouTube', 'puzzle', 'Tier A'],
     relationshipNotes: 'English review copy: Would you like to try our game? Additional organization note.' });
   state = await current();
   assert.equal(state.drafts[0].approvedHash, hash, 'Tags/relationship notes must preserve approval.');

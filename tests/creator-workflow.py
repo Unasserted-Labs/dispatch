@@ -85,14 +85,14 @@ def exercise(app):
     op("propose_workspace", setup)
     op("propose_workspace", setup, 409)
     require(state()["name"] == "Studio" and state()["suggestedName"] == "Proposed", "Workspace applied silently")
-    game = {"name": "Degenerate Wizard", "storeUrl": "https://example.invalid/game", "facts": "Test"}
+    game = {"name": "Paper Harbor", "storeUrl": "https://example.invalid/game", "facts": "Test"}
     op("create_product_draft", {**game, "approved": True}, 403)
     require(not op("create_product_draft", game)["approved"], "Agent published product")
     require(not op("get_brief")["products"], "Draft exposed as approved")
 
 
 def international(app):
-    w = app.request("POST", "/api/workspaces", {"name": "Degenerate Wizard"})[1]["id"]
+    w = app.request("POST", "/api/workspaces", {"name": "Paper Harbor"})[1]["id"]
     grant = app.request("POST", "/api/connections", {"workspaceId": w, "name": "Scout", "canWrite": True})[1]
 
     def agent(operation, payload, status=200):
@@ -125,7 +125,7 @@ def international(app):
     scope = {"campaignId": campaign["id"]}
     enabled = app.action(w, "delegate_selection", {**scope, "version": 1, "grantId": grant["id"]})
     items = [{"contactId": c["id"], "choice": "Selected" if i < 100 else "Reserve",
-              "reason": "Roguelike coverage", "evidence": [f"https://example.invalid/sample/{i}"]}
+              "reason": "Puzzle coverage", "evidence": [f"https://example.invalid/sample/{i}"]}
              for i, c in enumerate(creators[23:] + manual + creators[:23])]
     payload = {**scope, "version": enabled["version"], "items": items}
     before = app.snapshot(w)

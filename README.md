@@ -6,7 +6,7 @@ DISPATCH is a local creator outreach application. Use Codex or another MCP clien
 
 **V2 starts fresh.** EF Core initializes `dispatch-v2.db`. There is no import from the prototype database. Create a new workspace and connection. Use a new data directory for isolated rehearsals.
 
-- [Connect an agent and rehearse Degenerate Wizard](docs/agent-workflow.md)
+- [Connect an agent and rehearse a sample campaign](docs/agent-workflow.md)
 - [Prepare a creator campaign and measure coverage](docs/outreach.md)
 - [Configure and test a mailbox](docs/mail.md)
 - [Review the architecture and approval boundaries](docs/architecture.md)
@@ -179,7 +179,7 @@ python3 tests/smoke.py
 python3 tests/campaign-review-smoke.py
 python3 tests/outreach-smoke.py
 python3 tests/inventory-smoke.py
-python3 tests/degenerate-wizard.py
+python3 tests/campaign-release.py
 # Linux with OpenSSL
 python3 tests/mail-loopback.py
 ```

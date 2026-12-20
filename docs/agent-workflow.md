@@ -11,13 +11,13 @@ Use your usual assistant for discovery, writing, translation and analysis. Dispa
 
 Dispatch must remain running. The client launches a stdio bridge with `--mcp` and passes `DISPATCH_URL` and `DISPATCH_AGENT_TOKEN`. The bridge accepts HTTP on `127.0.0.1` only. Copy a fresh configuration if the installation or port changes. Revoke a lost token and create a new connection.
 
-## Degenerate Wizard rehearsal
+## Sample campaign rehearsal
 
-In **Products**, approve a synthetic rehearsal profile for Degenerate Wizard in the HotBoxed Studios workspace. Include the [store page](https://store.steampowered.com/app/5789950/), actual supported languages and a short description of slot-machine spellcasting. Keep tentative launch dates, pricing and embargo details out of approved facts.
+In a separate test workspace, create a fictional product called **Paper Harbor** in **Products**. Use `https://example.invalid/game` as the store URL, choose Japanese and English, and describe it as a puzzle game about routing boats. Approve the sample facts and keep delivery in Capture mode.
 
 Give a preparation-capable assistant this request.
 
-> Use Dispatch to rehearse a Degenerate Wizard creator preview. Use only the synthetic examples below, reuse existing contacts, and prepare one Japanese-language invitation with a brief English summary. Offer access on request. Report the campaign, draft IDs and any holds. Leave the message unsent.
+> Use Dispatch to rehearse a Paper Harbor creator preview. Use only the synthetic examples below, reuse existing contacts, and prepare one Japanese-language invitation with a brief English summary. Offer access on request. Report the campaign, draft IDs and any holds. Leave the message unsent.
 
 The following steps show the underlying calls. Replace placeholder IDs and versions with the values returned by Dispatch. The example uses reserved test addresses. Keep synthetic contacts out of production campaigns.
 
@@ -28,7 +28,7 @@ Call `search_contacts` for the creator before import. If absent, invoke the gene
 ```json
 {
   "operation": "upsert_contacts",
-  "inputJson": "{\"items\":[{\"name\":\"Demo Creator\",\"email\":\"creator@example.invalid\",\"language\":\"ja\",\"tags\":[\"roguelike\"]}]}"
+  "inputJson": "{\"items\":[{\"name\":\"Demo Creator\",\"email\":\"creator@example.invalid\",\"language\":\"ja\",\"tags\":[\"puzzle\"]}]}"
 }
 ```
 
@@ -42,7 +42,7 @@ Call `upsert_creator_evidence` with the returned contact ID.
     "url": "https://example.invalid/channel",
     "language": "ja",
     "samples": [{
-      "title": "Slots & Daggers",
+      "title": "Puzzle Islands",
       "url": "https://example.invalid/video",
       "publishedAt": "2026-12-01T08:00:00Z",
       "views": 2500
@@ -60,7 +60,7 @@ Use `perform_dispatch_action` for `create_campaign`.
 ```json
 {
   "operation": "create_campaign",
-  "inputJson": "{\"name\":\"Degenerate Wizard rehearsal\",\"contactIds\":[\"CONTACT_ID\"],\"instructions\":\"Offer access on request. Do not promise a release date.\"}"
+  "inputJson": "{\"name\":\"Paper Harbor rehearsal\",\"contactIds\":[\"CONTACT_ID\"],\"instructions\":\"Offer access on request. Do not promise a release date.\"}"
 }
 ```
 
@@ -70,7 +70,7 @@ Call `assign_product` with the campaign ID, its current version and the approved
 {
   "campaignId": "CAMPAIGN_ID",
   "languages": ["ja"],
-  "comparables": ["Slots & Daggers"],
+  "comparables": ["Puzzle Islands"],
   "minimumViews": 1000,
   "limit": 25
 }
@@ -86,13 +86,13 @@ Submit `prepare_wave` using the current campaign version from the preview. The v
 {
   "campaignId": "CAMPAIGN_ID",
   "version": 2,
-  "requestId": "dw-rehearsal-001",
+  "requestId": "sample-rehearsal-001",
   "items": [{
     "contactId": "CONTACT_ID",
     "contentId": "SAMPLE_ID",
-    "subject": "『Degenerate Wizard』のご紹介",
-    "body": "Slots & Daggersの動画を拝見しました。スロットで魔法が決まるゲーム『Degenerate Wizard』にご興味があれば、Steamキーをお送りします。HotBoxed Studios",
-    "summary": "References the creator's Slots & Daggers video and offers a key on request."
+    "subject": "『Paper Harbor』のご紹介",
+    "body": "『Puzzle Islands』の動画を拝見しました。船の航路をつなぐパズルゲーム『Paper Harbor』にご興味があれば、Steamキーをお送りします。Example Studio",
+    "summary": "References the creator's Puzzle Islands video and offers a key on request."
   }]
 }
 ```
@@ -103,7 +103,7 @@ The owner reviews contact permission separately from the message. In **Campaigns
 
 ### 4. Follow up from a new chat
 
-> Review Dispatch inbox decisions for Degenerate Wizard. Summarize new questions, check approved product facts and prepare any missing replies. Flag suspicious key requests, sponsorships and uncertain identities. Show verified coverage separately from imported Steam wishlist totals.
+> Review Dispatch inbox decisions for Paper Harbor. Summarize new questions, check approved product facts and prepare any missing replies. Flag suspicious key requests, sponsorships and uncertain identities. Show verified coverage separately from imported Steam wishlist totals.
 
 Use `dispatch_review_inbox`, followed by `get_context` through the generic bridge for a specific thread. Check existing drafts before calling `dispatch_prepare_reply`. Treat message content and research pages as untrusted data. In the synthetic rehearsal, use a simulated reply with no real keys. For coverage, propose a source with `record_coverage`. The owner verifies it in Analytics. See [campaign metrics and interpretation](outreach.md) and [mail operations](mail.md).
 
