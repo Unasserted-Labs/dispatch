@@ -1,0 +1,58 @@
+name: Publish DISPATCH v0.1.0-beta.1
+on:
+  push:
+    branches: ['release/v0.1.0-beta.1']
+    paths: ['.github/workflows/publish-beta.yml']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'Unasserted-Labs/dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_REPO: Unasserted-Labs/dispatch
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Verify packages, upload draft and publish prerelease
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$GH_REPO/commits/main --jq .sha)" = "6becaf23cb165e3b344c2b4e6a8d72b362b32021"
+          mkdir out
+          gh api "repos/$GH_REPO/actions/artifacts/17341993814/zip" > input.zip
+          echo "631f21c41c9447514b6c7f61a7a187f9bfd4df4b46b93bd822e7270529af59e5  input.zip" | sha256sum -c -
+          unzip -tq input.zip
+          unzip -Z1 input.zip > files.txt
+          grep -Fx 'Dispatch.exe' files.txt
+          mv input.zip out/Dispatch-win-x64.zip
+          gh api "repos/$GH_REPO/actions/artifacts/17341244701/zip" > input.zip
+          echo "7224d0e3d4e98914345f1cca2abfa30e5ca1ba2faa8bde9a189748fcb3fecdf6  input.zip" | sha256sum -c -
+          unzip -tq input.zip
+          unzip -q input.zip -d linux
+          chmod +x linux/Dispatch
+          tar -czf out/Dispatch-linux-x64.tar.gz -C linux .
+          (cd out && sha256sum * > SHA256SUMS.txt)
+          cat > notes.md <<'NOTES'
+          DISPATCH manages creator outreach, contact evidence and correspondence in a local workspace. An MCP client can prepare campaigns while the owner controls approval and delivery.
+          
+          ### Get started
+          
+          Extract the archive and run `Dispatch.exe` on Windows or `./Dispatch` on Linux. The app opens a local browser session. Keep the private launch link to yourself.
+          
+          New installations use **Capture mode**. Review saved messages locally before connecting a live mailbox. Keep the application running for mailbox polling and scheduled delivery.
+          
+          ### Beta limitations
+          
+          One local owner and one configured mailbox. The current database starts fresh without importing prototype data. Back up existing data before upgrading.
+          
+          Windows and Linux x64 builds are attached below. Use `SHA256SUMS.txt` to verify the downloaded archive before installation. [Setup guide](https://github.com/Unasserted-Labs/dispatch/blob/v0.1.0-beta.1/README.md)
+          NOTES
+          gh release create "v0.1.0-beta.1" --target "6becaf23cb165e3b344c2b4e6a8d72b362b32021" --draft --prerelease --title "DISPATCH v0.1.0-beta.1" --notes-file notes.md out/*
+          mkdir verify
+          gh release download "v0.1.0-beta.1" --dir verify
+          (cd verify && sha256sum -c ../out/SHA256SUMS.txt && cmp SHA256SUMS.txt ../out/SHA256SUMS.txt)
+          gh release edit "v0.1.0-beta.1" --draft=false --prerelease
+          gh api repos/$GH_REPO/releases/tags/v0.1.0-beta.1 | jq -e '.prerelease and (.draft == false) and (.assets | length == 3)'
+          test "$(gh api repos/$GH_REPO/commits/v0.1.0-beta.1 --jq .sha)" = "6becaf23cb165e3b344c2b4e6a8d72b362b32021"
