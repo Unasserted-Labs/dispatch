@@ -52,11 +52,18 @@ try {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.goto(launch);
-  await page.getByRole('heading', { name: 'Inbox', exact: true }).waitFor();
+  await page.getByRole('heading', { name: 'Overview', exact: true, level: 1 }).waitFor();
   assert.equal(new URL(page.url()).hash, '', 'Pairing token must be removed from the URL.');
   const dialog = () => page.getByRole('dialog').last();
   const navigate = async name => {
-    await page.getByRole('navigation', { name: 'Workspace view', exact: true }).getByRole('button', { name, exact: true }).click();
+    if (name === 'Analytics') {
+      await navigate('Overview');
+      await page.getByRole('button', { name, exact: true }).click();
+    } else {
+      const menu = page.getByRole('button', { name: 'Open navigation', exact: true });
+      if (await menu.isVisible()) await menu.click();
+      await page.getByRole('navigation', { name: 'Workspace view', exact: true }).getByRole('button', { name, exact: true }).click();
+    }
     await page.getByRole('heading', { name, exact: true, level: 1 }).waitFor();
   };
   const api = async (route, body, method = body === undefined ? 'GET' : 'POST') => {
@@ -96,6 +103,7 @@ try {
   await dialog().waitFor({ state: 'hidden' });
   workspaceId = (await api('/api/workspaces')).find(w => w.name === 'Browser verification').id;
   await until(async () => (await page.getByRole('button', { name: 'Switch workspace', exact: true }).innerText()).includes('Browser verification'), 'New workspace was not selected.');
+  await navigate('Campaigns');
   await page.getByRole('button', { name: 'New folder', exact: true }).click();
   await dialog().getByLabel('Folder name', { exact: true }).fill('Game launches');
   await dialog().getByRole('button', { name: 'Save folder', exact: true }).click();
@@ -157,6 +165,25 @@ try {
   await page.locator('.selection-bar').getByRole('button', { name: 'Add to campaign', exact: true }).click();
   await completeCampaignFlow({ page, dialog, navigate, api, command, current, refresh, until, contact });
 
+  // Read-only inspection across pages must leave the workspace and the queue unchanged.
+  const beforeInspection = await current();
+  await navigate('Overview');
+  await page.getByText('1 local capture excluded from submissions.', { exact: true }).waitFor();
+  await page.screenshot({ path: path.join(output, 'overview.png') });
+  await page.keyboard.press('Control+k');
+  const find = dialog().getByRole('combobox');
+  await find.fill('creator22@example.invalid');
+  await find.press('Enter');
+  await page.locator('.contact-inspector[aria-label="Creator 22"]').waitFor();
+  await page.locator('.contact-inspector').getByRole('button', { name: 'Campaigns & decisions' }).click();
+  await page.screenshot({ path: path.join(output, 'contact-inspector.png') });
+  await navigate('Activity');
+  await page.getByLabel('Activity type').selectOption('Mail');
+  await page.getByLabel('Search activity').fill('local capture');
+  await page.locator('.event-list summary').first().click();
+  await page.locator('.event-details button').first().click();
+  await page.getByRole('heading', { name: 'Inbox', level: 1 }).waitFor();
+  assert.equal((await current()).revision, beforeInspection.revision, 'Inspection should be read only');
   await navigate('Products');
   await page.getByRole('button', { name: 'Add product', exact: true }).click();
   await dialog().getByLabel('Product name', { exact: true }).fill('Paper Harbor');
@@ -172,6 +199,9 @@ try {
   await page.getByText('Product and creator fit', { exact: true }).click();
   await page.getByLabel('Linked product').selectOption(product.id);
   await until(async () => (await current()).campaigns.some(c => c.productId === product.id), 'Product assignment did not persist.');
+  await page.getByRole('button', { name: 'Analytics', exact: true }).click();
+  await page.getByRole('heading', { name: 'Analytics', level: 1 }).waitFor();
+  assert.equal(await page.getByLabel('Report campaign').inputValue(), (await current()).campaigns.find(c => c.productId === product.id).id);
   await navigate('Analytics');
   await page.getByText('Attributed wishlists', { exact: true }).waitFor();
   await page.getByLabel('Report campaign').selectOption((await current()).campaigns.find(c => c.productId === product.id).id);
@@ -390,6 +420,7 @@ async function completeCampaignFlow({ page, dialog, navigate, command, current, 
     subject: `Personal invitation ${i + 1}`, body: `Unique personalized message ${i + 1} for ${c.name}.` })) });
   const bulk = await command('create_campaign', { name: 'International creator campaign', contactIds: contacts.slice(0, 6).map(c => c.id) });
   await refresh();
+  await navigate('Campaigns');
   await page.getByRole('button', { name: 'Open campaign: International creator campaign', exact: true }).click();
   await page.getByText('Attach existing drafts', { exact: false }).first().click();
   // Select only this campaign's explicit fixture drafts; an approved direct reply
@@ -410,6 +441,11 @@ async function completeCampaignFlow({ page, dialog, navigate, command, current, 
   assert.ok(status.blockers.some(b => b.code === 'owner_review_required' && b.count === 35));
   await page.getByText('35 candidates', { exact: true }).waitFor();
   await page.screenshot({ path: path.join(output, 'campaign-35-drafts.png'), fullPage: true });
+  const findCreator = page.getByLabel('Search campaign creators', { exact: true });
+  await findCreator.fill('Creator 22');
+  await page.locator('.creator-row > summary').click();
+  assert.ok((await page.locator('.creator-inspector').innerText()).includes('Unique personalized message 22'));
+  await findCreator.fill('');
   await page.getByRole('button', { name: 'Review batch', exact: true }).click();
   await dialog().locator('.release-row summary').first().click();
   assert.equal(await dialog().locator('.release-row input:disabled').count(), 35);

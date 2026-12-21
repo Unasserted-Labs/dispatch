@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import {
   ArrowUpRight,
-  BarChart3,
+  Activity,
+  Search,
+  PanelsTopLeft,
   Box,
   Plug,
   Check,
@@ -21,8 +23,10 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { Badge, Button } from "@unasserted/ui";
+import { Button } from "@unasserted/ui";
 import { action, api, ApiError, pairBrowser } from "./api";
+import { Overview, ActivityView } from "./WorkspaceOverview";
+import { QuickFind, type Destination } from "./QuickFind";
 import { AppContext } from "./context";
 import { Dialogs } from "./Dialogs";
 import { ProductsView, AnalyticsView } from "./Outreach";
@@ -42,19 +46,13 @@ import type {
 } from "./types";
 
 const navigation = [
-  { name: "Inbox", icon: Inbox },
-  { name: "Contacts", icon: Users },
+  { name: "Overview", icon: PanelsTopLeft },
   { name: "Campaigns", icon: Megaphone },
+  { name: "Contacts", icon: Users },
+  { name: "Inbox", icon: Inbox },
   { name: "Products", icon: Box },
-  { name: "Analytics", icon: BarChart3 },
+  { name: "Activity", icon: Activity },
 ] as const;
-const descriptions: Record<string, string> = {
-  Inbox: "Conversations and proposed replies, with the relationship in view.",
-  Contacts: "Research contacts, review evidence, and select your audience.",
-  Products: "Manage facts and assets your team can use across campaigns.",
-  Analytics: "Track replies, verified coverage and attributed wishlists.",
-  Campaigns: "Prepare your outreach, review the work, and choose when to send.",
-};
 function DispatchMark() {
   return (
     <span className="atlas-mark" aria-hidden="true">
@@ -69,7 +67,27 @@ export default function App() {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [workspaceId, setWorkspaceId] = useState("");
   const selected = useRef("");
-  const [page, setPage] = useState<Page>("Inbox");
+  const [page, setPage] = useState<Page>("Overview");
+  const [jump, setJump] = useState<Destination>();
+  const [searching, setSearching] = useState(false);
+  const [visit, setVisit] = useState(0);
+  useEffect(() => {
+    function shortcut(e: KeyboardEvent) {
+      if (e.key === "Escape" && !document.querySelector("[role=dialog]"))
+        setMobileNav(false);
+      if (
+        e.key.toLowerCase() !== "k" ||
+        !(e.ctrlKey || e.metaKey) ||
+        e.altKey ||
+        document.querySelector("[role=dialog]")
+      )
+        return;
+      e.preventDefault();
+      setSearching(true);
+    }
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, []);
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const [busy, setBusy] = useState(false);
   const activeOperations = useRef(0);
@@ -108,6 +126,9 @@ export default function App() {
     selected.current = id;
     setWorkspaceId(id);
     setWorkspace(null);
+    setSearching(false);
+    setJump(undefined);
+    setPage("Overview");
     setDialog(null);
     setCampaignFilter("");
     setSelectedFolderId(null);
@@ -241,6 +262,7 @@ export default function App() {
       return;
     }
     setSettingsOpen(false);
+    if (page !== next) setJump(undefined);
     setPage(next === "Approvals" || next === "Outbox" ? "Campaigns" : next);
     setMobileNav(false);
   };
@@ -253,6 +275,18 @@ export default function App() {
     setCampaignFilter("");
     setSelectedFolderId(id);
     go("Campaigns");
+  };
+  const inspect = (target: Destination) => {
+    setSearching(false);
+    if (target.page === "Campaigns" && target.id) {
+      reviewCampaign(target.id);
+      return;
+    }
+    go(target.page);
+    if (target.page !== "Settings" && (target.id || target.category)) {
+      setJump(target);
+      setVisit((v) => v + 1);
+    }
   };
   if (booting || (!bootError && (!workspace || !settings)))
     return (
@@ -284,9 +318,7 @@ export default function App() {
         </Button>
       </div>
     );
-  const reviewCount = workspace.drafts.filter(
-    (draft) => draft.state === "Draft",
-  ).length;
+  const decisions = workspace.messages.filter((m) => m.needsDecision).length;
   const capture = settings.mail.mode.startsWith("Capture");
   return (
     <AppContext.Provider
@@ -325,17 +357,19 @@ export default function App() {
           aria-label="Workspace navigation"
         >
           <a
+            aria-label="Dispatch overview"
             className="brand"
             href="#"
             onClick={(event) => {
               event.preventDefault();
-              go("Inbox");
+              go("Overview");
             }}
           >
             <DispatchMark />
-            <span>DISPATCH</span>
+            <span>Dispatch</span>
           </a>
           <button
+            title={workspace.name}
             className="workspace-switch"
             aria-label="Switch workspace"
             onClick={() => setManageWorkspaces(true)}
@@ -345,28 +379,53 @@ export default function App() {
             </div>
             <div>
               <strong>{workspace.name}</strong>
-              <span>Outreach workspace</span>
             </div>
             <ChevronDown size={15} />
           </button>
           <button
-            className="new-topic-button"
-            disabled={!workspace.contacts.length}
-            onClick={() => setDialog({ kind: "draft" })}
+            className="quick-access"
+            aria-label="Search workspace"
+            onClick={() => setSearching(true)}
           >
-            <Plus size={17} />
-            <span>New message</span>
+            <Search size={15} />
+            <span>Search</span>
+            <kbd>{/Mac/.test(navigator.platform) ? "⌘ K" : "Ctrl K"}</kbd>
           </button>
-          <WorkspaceFolders
-            key={workspace.id}
-            newCampaign={() => setDialog({ kind: "campaign" })}
-          />
+          <nav className="workspace-nav" aria-label="Workspace view">
+            {navigation.map(({ name, icon: Icon }) => (
+              <button
+                key={name}
+                aria-label={name}
+                title={name}
+                aria-current={
+                  page === name || (name === "Overview" && page === "Analytics")
+                    ? "page"
+                    : undefined
+                }
+                onClick={() => go(name)}
+              >
+                <Icon size={16} />
+                <span>{name}</span>
+                {name === "Inbox" && decisions > 0 && (
+                  <small title="Messages awaiting decisions">{decisions}</small>
+                )}
+              </button>
+            ))}
+          </nav>
+          {page === "Campaigns" && (
+            <WorkspaceFolders
+              key={workspace.id}
+              newCampaign={() => setDialog({ kind: "campaign" })}
+            />
+          )}
           <div className="sidebar-bottom">
             {!settings.grants.some(
               (g) => g.workspaceId === workspace.id && !g.revoked,
             ) && (
               <button
                 className="sidebar-utility"
+                aria-label="Connect an agent"
+                title="Connect an agent"
                 onClick={() => {
                   setMobileNav(false);
                   setDialog({ kind: "grant" });
@@ -376,16 +435,9 @@ export default function App() {
                 <span>Connect an agent</span>
               </button>
             )}
-            <button className="sidebar-utility" onClick={() => go("Inbox")}>
-              <Inbox size={17} />
-              <span>Inbox</span>
-              {reviewCount > 0 && (
-                <span className="count-pill" title="Drafts awaiting review">
-                  {reviewCount}
-                </span>
-              )}
-            </button>
             <button
+              aria-label="Settings"
+              title="Settings"
               className={`sidebar-utility ${settingsOpen ? "active" : ""}`}
               onClick={() => go("Settings")}
             >
@@ -455,23 +507,23 @@ export default function App() {
             >
               <Menu size={19} />
             </button>
-            <nav className="primary-navigation" aria-label="Workspace view">
-              {navigation.map((item) => (
-                <button
-                  key={item.name}
-                  aria-current={page === item.name ? "page" : undefined}
-                  className={page === item.name ? "active" : ""}
-                  onClick={() => go(item.name)}
-                >
-                  <item.icon size={16} />
-                  {item.name}
-                </button>
-              ))}
-            </nav>
+            <h1>{page}</h1>
             <div className="topbar-actions">
-              <Badge tone={capture ? "neutral" : "warning"}>
+              <button
+                className="icon-button small-search"
+                aria-label="Find in workspace"
+                onClick={() => setSearching(true)}
+              >
+                <Search size={16} />
+              </button>
+              <button
+                className="transport-label"
+                title={capture ? "Email stays local" : settings.mail.from}
+                onClick={() => go("Settings")}
+              >
+                <span className={capture ? "" : "live"} />
                 {capture ? "Local capture" : "Live email"}
-              </Badge>
+              </button>
               <button
                 className="icon-button"
                 disabled={busy}
@@ -481,70 +533,95 @@ export default function App() {
               >
                 <RefreshCw size={17} className={busy ? "spin" : ""} />
               </button>
+              {page === "Overview" && (
+                <Button onClick={() => go("Analytics")}>Analytics</Button>
+              )}
+              {page === "Analytics" && (
+                <Button onClick={() => go("Overview")}>Overview</Button>
+              )}
+              {page === "Contacts" && (
+                <Button
+                  variant="primary"
+                  onClick={() => setDialog({ kind: "contact" })}
+                >
+                  <Plus />
+                  Add contact
+                </Button>
+              )}
+              {page === "Campaigns" && (
+                <Button
+                  variant="primary"
+                  onClick={() => setDialog({ kind: "campaign" })}
+                >
+                  <Plus />
+                  New campaign
+                </Button>
+              )}
+              {page === "Inbox" && (
+                <>
+                  {capture && (
+                    <Button
+                      className="simulate-inbox"
+                      onClick={() => setDialog({ kind: "simulate" })}
+                    >
+                      Test incoming
+                    </Button>
+                  )}
+                  <Button
+                    variant="primary"
+                    disabled={!workspace.contacts.length}
+                    onClick={() => setDialog({ kind: "draft" })}
+                  >
+                    <Plus />
+                    New message
+                  </Button>
+                </>
+              )}
             </div>
           </header>
           <div className="workspace-body">
             <main className="main-panel">
-              <header className="topic-header compact-topic-header">
-                <div className="topic-heading-toolbar">
-                  <div className="topic-title-row">
-                    <h1>{page}</h1>
-                  </div>
-                  <div className="topic-actions">
-                    {page === "Contacts" && (
-                      <Button
-                        variant="primary"
-                        onClick={() => setDialog({ kind: "contact" })}
-                      >
-                        <Plus />
-                        Add contact
-                      </Button>
-                    )}
-                    {page === "Campaigns" && (
-                      <Button
-                        variant="primary"
-                        onClick={() => setDialog({ kind: "campaign" })}
-                      >
-                        <Plus />
-                        New campaign
-                      </Button>
-                    )}
-                    {page === "Inbox" && capture && (
-                      <Button onClick={() => setDialog({ kind: "simulate" })}>
-                        Test incoming
-                      </Button>
-                    )}
-                  </div>
-                </div>
-                <p className="topic-description">{descriptions[page]}</p>
-              </header>
               <div
                 className={`page-body page-${page.toLowerCase()}`}
-                key={workspace.id}
+                key={workspace.id + page + visit}
               >
-                {page === "Inbox" && (
-                  <InboxView open={setDialog} navigate={go} />
+                {page === "Overview" && (
+                  <Overview inspect={inspect} open={setDialog} />
                 )}
-                {page === "Products" && <ProductsView />}
-                {page === "Analytics" && <AnalyticsView />}
-                {page === "Contacts" && <ContactsView open={setDialog} />}
+                {page === "Activity" && <ActivityView inspect={inspect} />}
+                {page === "Inbox" && (
+                  <InboxView
+                    open={setDialog}
+                    navigate={go}
+                    initialThreadId={jump?.id}
+                    initialCategory={jump?.category}
+                  />
+                )}
+                {page === "Products" && (
+                  <ProductsView initialProductId={jump?.id} />
+                )}
+                {page === "Analytics" && (
+                  <AnalyticsView initialCampaignId={jump?.id} />
+                )}
+                {page === "Contacts" && (
+                  <ContactsView initialContactId={jump?.id} open={setDialog} />
+                )}
                 {page === "Campaigns" && (
                   <CampaignsView
                     open={setDialog}
-                    review={reviewCampaign}
-                    navigate={go}
+                    onAnalytics={(id) => inspect({ page: "Analytics", id })}
                   />
                 )}
               </div>
               <footer className="main-statusbar">
                 <span>
-                  <span className="live-dot" />
                   {capture
                     ? "Local capture · email is not sent"
                     : `Sending from ${settings.mail.from}`}
                 </span>
                 <span>
-                  {settings.mail.receiveEnabled
+                  {settings.mail.receiveEnabled &&
+                  settings.app.mailboxWorkspace === workspace.id
                     ? "Inbox monitoring enabled"
                     : "Inbox monitoring off"}
                 </span>
@@ -552,6 +629,9 @@ export default function App() {
             </main>
           </div>
         </div>
+        {searching && (
+          <QuickFind inspect={inspect} close={() => setSearching(false)} />
+        )}
         {settingsOpen && (
           <GlobalSettings
             key={workspace.id}

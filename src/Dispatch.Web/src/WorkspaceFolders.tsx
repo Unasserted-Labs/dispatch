@@ -225,7 +225,7 @@ export function WorkspaceFolders({ newCampaign }: { newCampaign: () => void }) {
           </button>
           <button
             className="icon-button"
-            aria-label="New campaign"
+            aria-label="Create campaign from sidebar"
             title="New campaign"
             onClick={newCampaign}
           >

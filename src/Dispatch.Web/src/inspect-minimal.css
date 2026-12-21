@@ -1,0 +1,248 @@
+/* Dense list and reader views share the owner shell's neutral palette. */
+.reader-view,
+.product-inspector,
+.report-inspector {
+  font-size: 13px;
+  min-width: 0;
+}
+.reader-view .list-toolbar {
+  padding: 0 0 12px;
+  gap: 6px;
+  min-height: auto;
+}
+.reader-view .queue-tabs {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  overflow-x: auto;
+  max-width: 100%;
+}
+.reader-view .queue-tabs button {
+  flex: none;
+  color: var(--muted);
+  padding: 8px 0;
+  border-bottom: 2px solid transparent;
+  font-size: 13px;
+}
+.reader-view .queue-tabs button:hover,
+.reader-view .queue-tabs button.active {
+  color: var(--text);
+}
+.reader-view .queue-tabs button.active {
+  border-color: currentColor;
+  font-weight: 550;
+}
+.reader-view .queue-tabs button span {
+  margin-left: 5px;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
+.reader-view .relationship-list > .search-field {
+  margin-bottom: 8px;
+}
+.reader-view .relationship-tree {
+  margin-bottom: 1px;
+}
+.reader-view .relationship-root {
+  border-radius: 5px;
+  padding: 8px 10px;
+}
+.reader-view .reader-person {
+  min-width: 0;
+  flex: 1;
+}
+.reader-view .relationship-root > .reader-status {
+  flex: none;
+  font-size: 11px;
+  color: var(--secondary);
+  font-variant-numeric: tabular-nums;
+}
+.reader-view .reader-person strong,
+.reader-view .reader-person small,
+.reader-view .relationship-threads small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.reader-view .reader-person strong {
+  font-size: 13px;
+  font-weight: 550;
+}
+.reader-view .relationship-threads {
+  margin: 2px 0 5px 10px;
+}
+.reader-view .relationship-threads > button {
+  padding-block: 6px;
+}
+.reader-view .relationship-thread-panel {
+  overflow-wrap: anywhere;
+}
+.reader-view .relationship-thread-panel > header {
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-bottom: 10px;
+}
+.reader-view .relationship-thread-panel > header h2 {
+  font-size: 17px;
+  letter-spacing: -0.025em;
+}
+.reader-view .relationship-context {
+  border: none;
+  border-bottom: 1px solid var(--soft);
+  background: transparent;
+  padding: 10px 0;
+  margin: 0;
+  border-radius: 0;
+}
+.reader-view .relationship-context > summary {
+  font-size: 12px;
+  font-weight: 500;
+}
+.reader-view .contact-correspondence-timeline {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+}
+.reader-view .contact-correspondence-timeline .message {
+  padding: 16px 0;
+  border: 0;
+  border-bottom: 1px solid var(--soft);
+  background: transparent;
+  border-radius: 0;
+}
+.reader-view .contact-correspondence-timeline .message-body {
+  margin-top: 6px;
+  font-size: 13px;
+  line-height: 1.65;
+}
+.reader-view .conversation-actions {
+  padding: 16px 0;
+}
+.reader-view .conversation-empty {
+  padding: 24px 0;
+}
+.product-inspector .product-list > button[aria-pressed] {
+  padding: 9px 10px;
+  border: none;
+  border-radius: 5px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.product-inspector .product-list > button[aria-pressed] strong {
+  font-weight: 550;
+}
+.product-inspector .product-list > .search-field {
+  width: 100%;
+}
+.product-inspector .outreach-detail,
+.report-inspector.outreach-detail {
+  gap: 13px;
+  max-width: none;
+}
+.product-inspector .outreach-detail h2 {
+  font-size: 18px;
+  letter-spacing: -0.02em;
+}
+.product-inspector .outreach-detail > details {
+  padding-block: 14px;
+  border-top: 1px solid var(--soft);
+}
+.product-inspector .outreach-detail > details > summary {
+  cursor: pointer;
+}
+.product-inspector .outreach-detail h3,
+.report-inspector.outreach-detail h3 {
+  font-weight: 600;
+  font-size: 13px;
+}
+.product-inspector .outreach-detail .preserve-lines {
+  max-width: 75ch;
+}
+.report-inspector .outreach-totals {
+  padding: 16px 0;
+  gap: 16px 12px;
+  border-block: 1px solid var(--soft);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 116px), 1fr));
+}
+.report-inspector .outreach-totals div {
+  border: none;
+  border-radius: 0;
+  padding: 0;
+  gap: 4px;
+  align-content: start;
+}
+.report-inspector .outreach-totals strong {
+  font-size: 20px;
+  letter-spacing: -0.025em;
+}
+.report-inspector .table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.report-inspector .table-scroll td {
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+}
+.report-inspector .table-scroll th {
+  white-space: nowrap;
+}
+@media (min-width: 1141px) {
+  .reader-view .resizable-list {
+    max-height: calc(100dvh - 200px);
+    position: sticky;
+    top: 0;
+    align-self: flex-start;
+  }
+  .product-inspector .product-list {
+    border-right: 1px solid var(--soft);
+    padding-right: 18px;
+  }
+}
+@media (max-width: 640px) {
+  .reader-view .relationship-list {
+    max-height: min(240px, 34dvh);
+  }
+  .reader-view .queue-tabs {
+    gap: 12px;
+  }
+  .reader-view .queue-tabs button {
+    font-size: 12px;
+  }
+  .reader-view .queue-tabs button span {
+    margin-left: 3px;
+    font-size: 11px;
+  }
+}
+.reader-view .reader-reviewed {
+  margin-top: 10px;
+}
+.reader-view .search-field input,
+.product-inspector .search-field input {
+  width: 100%;
+  min-width: 0;
+}
+.product-inspector .product-switcher {
+  display: none;
+}
+@media (max-width: 960px) {
+  .product-inspector .product-list {
+    align-items: center;
+  }
+  .product-inspector .product-switcher {
+    display: block;
+    flex: 1;
+    max-width: 100%;
+    min-width: 0;
+    padding: 9px 10px;
+    border: 1px solid var(--line);
+    color: var(--text);
+    background: var(--panel);
+    border-radius: 6px;
+    font-size: 13px;
+  }
+  .product-inspector
+    .product-list
+    > :is(.field-hint, .search-field, button[aria-pressed]) {
+    display: none;
+  }
+}

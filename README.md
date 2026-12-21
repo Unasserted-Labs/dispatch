@@ -34,6 +34,10 @@ With **Allow preparation** enabled in a test workspace, try this prompt.
 
 Check **Contacts** and **Inbox** for the result. Codex can propose contact decisions and prepare messages. Only the owner can authorize outreach, approve drafts and release mail. For a full rehearsal, follow the [sample campaign](docs/agent-workflow.md#sample-campaign-rehearsal).
 
+## Inspect a workspace on main
+
+Open **Overview** for campaign progress, delivery problems and replies that need a decision. Press **Ctrl+K** or **⌘K** to find a person, conversation, product, campaign or page. **Activity** shows recorded actions, mail and creator selections. Open **Analytics** from Overview for the workspace report or from a campaign for its own results.
+
 ## Before sending real mail
 
 - [Configure and test your mailbox](docs/mail.md). Check the sender, live delivery setting and recipient permissions before release. Existing installations can retain live settings.

@@ -1,0 +1,237 @@
+/* The list can be resized independently of the window. */
+.people-list {
+  container-type: inline-size;
+  min-width: 0;
+  padding-right: 12px;
+}
+.people-list .contacts-filter-bar {
+  gap: 6px;
+}
+.people-list .search-field {
+  width: auto;
+  flex: 1 1 140px;
+}
+.people-list .search-field input {
+  width: 100%;
+  min-height: 30px;
+  font-size: 13px;
+  padding: 5px 0;
+}
+.people-list .contacts-filter-bar > select,
+.people-list .contact-filter-row > select {
+  height: 32px;
+  padding: 0 7px;
+  font-size: 12px;
+}
+.people-list .contacts-filter-bar > select {
+  width: 145px;
+}
+.people-list .contact-filter-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 8px 0;
+  gap: 6px;
+}
+.people-list .contacts-count-line {
+  margin: 12px 0;
+  gap: 5px 12px;
+  font-size: 12px;
+  justify-content: flex-start;
+}
+.people-list .contacts-count-line button {
+  margin-left: auto;
+}
+.people-list .contact-tags-navigation {
+  gap: 6px;
+  margin: 6px 0;
+}
+.people-list .selection-bar {
+  margin: 8px 0;
+  padding: 8px;
+  gap: 6px;
+}
+.people-list .table-scroll {
+  max-height: max(270px, calc(100dvh - 310px));
+  border: 0;
+  border-radius: 0;
+}
+.people-list .workflow-contacts-table {
+  table-layout: fixed;
+}
+.people-list .workflow-contacts-table :is(th, td) {
+  display: table-cell;
+  padding: 7px 6px;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.people-list .workflow-contacts-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  border-top: 1px solid var(--line-soft);
+  background: var(--panel);
+}
+.people-list .workflow-contacts-table :is(th, td):first-child {
+  width: 31px;
+  text-align: center;
+}
+.people-list .workflow-contacts-table :is(th, td):nth-child(3) {
+  width: 20%;
+}
+.people-list .workflow-contacts-table :is(th, td):nth-child(4) {
+  width: 83px;
+}
+.people-list .workflow-contacts-table :is(th, td):nth-child(5) {
+  width: 120px;
+}
+.people-list .workflow-contacts-table tbody tr {
+  cursor: pointer;
+}
+.people-list .workflow-contacts-table tr:hover td {
+  background: var(--panel);
+}
+.people-list .workflow-contacts-table tr.selected td {
+  background: var(--panel-raised);
+}
+.people-list .workflow-contacts-table tr.selected td:first-child {
+  box-shadow: inset 2px 0 var(--text);
+}
+.people-list .contact-cell > span {
+  min-width: 0;
+}
+.people-list .contact-cell :is(strong, small) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 0;
+  line-height: 1.45;
+}
+.people-list .contact-cell strong {
+  font-size: 13px;
+}
+.people-list .review-contact-link {
+  margin: 0;
+  padding: 3px 0;
+  font-size: 12px;
+  color: var(--secondary-text);
+  text-decoration: none;
+  white-space: normal;
+}
+.people-list .review-contact-link:hover,
+.people-history article button:hover {
+  text-decoration: underline;
+}
+.people-detail {
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.people-detail .people-back {
+  display: none;
+}
+.people-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--line-soft);
+  gap: 0 14px;
+}
+.people-tabs > button {
+  font-size: 12px;
+  padding: 8px 0;
+  border-bottom: 2px solid transparent;
+  color: var(--muted);
+}
+.people-tabs > button[aria-pressed="true"] {
+  color: var(--text);
+  border-color: currentColor;
+}
+.people-detail .inspector-actions {
+  margin: 12px 0;
+}
+.people-detail :is(.contact-evidence, .evidence-facts) {
+  gap: 9px;
+}
+.people-detail .contact-evidence :is(h3, p),
+.people-detail > section :is(h3, p) {
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 3px 0;
+}
+.people-detail > h2 {
+  font-size: 16px;
+  margin: 14px 0 0;
+}
+.people-detail > section {
+  margin: 14px 0;
+}
+.people-detail > .tag-list {
+  margin: 12px 0;
+}
+.people-detail .tag-filter {
+  padding: 3px 6px;
+}
+.people-detail .tag-filter[aria-pressed="true"] {
+  border-color: var(--text);
+}
+.people-routes > div,
+.people-history article {
+  border-bottom: 1px solid var(--line-soft);
+  padding: 11px 0;
+}
+.people-history article button {
+  text-align: left;
+  font-weight: 600;
+  color: var(--text);
+}
+.people-history details,
+.people-history article > div {
+  margin: 10px 0;
+}
+.people-history details summary {
+  cursor: pointer;
+}
+.people-detail :is(.people-history, .people-routes) :is(small, a) {
+  color: var(--secondary-text);
+  font-size: 12px;
+}
+.people-routes a,
+.people-history a {
+  display: block;
+}
+@container (max-width: 540px) {
+  .people-list .contact-filter-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .people-list .workflow-contacts-table :is(th, td):nth-child(3) {
+    display: none;
+  }
+}
+@container (max-width: 420px) {
+  .people-list .search-field {
+    flex-basis: 100%;
+  }
+  .people-list .contacts-filter-bar > select {
+    flex: 1;
+  }
+  .people-list .workflow-contacts-table :is(th, td):nth-child(4) {
+    display: none;
+  }
+  .people-list .workflow-contacts-table :is(th, td):nth-child(5) {
+    width: 94px;
+  }
+}
+@media (max-width: 1140px) {
+  .people-list {
+    padding-right: 0;
+  }
+  .people-detail .people-back {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin-bottom: 9px;
+  }
+  .people-list .table-scroll {
+    max-height: 45dvh;
+  }
+}

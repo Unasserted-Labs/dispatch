@@ -2,32 +2,28 @@ import { CreatorDecisions } from "./CreatorDecisions";
 import { BatchRelease } from "./Release";
 import { CampaignProduct } from "./Outreach";
 import { useEffect, useState } from "react";
-import { Check, FileText, Megaphone, Plus, Send, Users } from "lucide-react";
+import { FileText, Megaphone, Plus, Send, Users } from "lucide-react";
 import { Badge, Button, EmptyState, Field } from "@unasserted/ui";
 import { action } from "./api";
 import { useApp } from "./context";
 import { CampaignReviewQueue, DraftReviewEditor } from "./DraftReview";
 import { InboxView } from "./Inbox";
-import type {
-  Campaign,
-  CampaignStatus,
-  Contact,
-  OpenDialog,
-  Page,
-} from "./types";
+import type { Campaign, CampaignStatus, Contact, OpenDialog } from "./types";
 import { contactReviewLabel, eligible, formatDate, labelState } from "./types";
 import "./workflow.css";
+import "./campaign-minimal.css";
 
 type CampaignTab = "Overview" | "Review" | "Delivery" | "Replies";
 export function CampaignsView({
   open,
+  onAnalytics,
 }: {
   open: OpenDialog;
-  review: (id: string) => void;
-  navigate: (page: Page) => void;
+  onAnalytics: (id: string) => void;
 }) {
   const {
     workspace,
+    settings,
     selectedCampaignId,
     selectCampaign,
     selectedFolderId,
@@ -35,7 +31,10 @@ export function CampaignsView({
     busy,
   } = useApp();
   const [tab, setTab] = useState<CampaignTab>("Overview");
-  const [status, setStatus] = useState<CampaignStatus | null>(null);
+  const [report, setReport] = useState<{
+    revision: number;
+    value: CampaignStatus;
+  } | null>(null);
   const [statusError, setStatusError] = useState("");
   const folders = new Set<string>(selectedFolderId ? [selectedFolderId] : []);
   for (let pass = 0; pass < (workspace.folders || []).length; pass++)
@@ -51,7 +50,7 @@ export function CampaignsView({
     (!selectedCampaignId ? campaigns[0] : undefined);
   useEffect(() => {
     setTab("Overview");
-    setStatus(null);
+    setReport(null);
   }, [campaign?.id]);
   useEffect(() => {
     if (!campaign) return;
@@ -61,7 +60,8 @@ export function CampaignsView({
       campaignId: campaign.id,
     })
       .then((result) => {
-        if (!cancelled) setStatus(result);
+        if (!cancelled)
+          setReport({ revision: workspace.revision, value: result });
       })
       .catch((error) => {
         if (!cancelled)
@@ -75,6 +75,12 @@ export function CampaignsView({
       cancelled = true;
     };
   }, [workspace.id, workspace.revision, campaign?.id]);
+  const status =
+    report &&
+    report.revision === workspace.revision &&
+    report.value.id === campaign?.id
+      ? report.value
+      : null;
   if (!campaign)
     return (
       <EmptyState
@@ -87,13 +93,12 @@ export function CampaignsView({
           </Button>
         }
       >
-        Start with contacts, add drafts when they are ready, and work through
-        the review queue. Email setup can wait until delivery.
+        Create a campaign here or ask your connected agent to prepare one.
       </EmptyState>
     );
   if (campaign.state === "Archived")
     return (
-      <section className="campaign-brief">
+      <section className="campaign-workspace campaign-inspection">
         <h2>{campaign.name} · Archived</h2>
         <p className="preserve-lines">{campaign.instructions}</p>
         <CreatorDecisions campaign={campaign} key={campaign.id} />
@@ -105,7 +110,12 @@ export function CampaignsView({
     .filter((c): c is Contact => !!c);
   const drafts = workspace.drafts.filter((d) => d.campaignId === campaign.id);
   const approved = drafts.filter((d) => d.state === "Approved");
-  const sent = drafts.filter((d) => ["Sent", "Captured"].includes(d.state));
+  const product = workspace.products.find((p) => p.id === campaign.productId);
+  const folder = workspace.folders.find((f) => f.id === campaign.folderId);
+  const queueSize = drafts.filter(
+    (d) => d.state === "Queued" || d.state === "Sending",
+  ).length;
+  const uncertain = drafts.filter((d) => d.state === "Unknown").length;
   const needsReview = contacts.filter(
     (c) =>
       !eligible(c) ||
@@ -128,55 +138,57 @@ export function CampaignsView({
   const counts: Record<CampaignTab, number> = {
     Overview: contacts.length,
     Review: needsReview,
-    Delivery: approved.length,
-    Replies: status?.inboundReplies || 0,
+    Delivery: workspace.deliveries.filter((entry) =>
+      drafts.some((d) => d.id === entry.draftId),
+    ).length,
+    Replies: status?.inboundReplies ?? 0,
   };
   return (
-    <div className="campaign-workspace">
-      {campaigns.length > 1 && (
-        <div className="campaign-switch-row">
-          <Field label="Campaign">
-            <select
-              value={campaign.id}
-              onChange={(e) => selectCampaign(e.target.value)}
-            >
-              {campaigns.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-          </Field>
-        </div>
-      )}
+    <div className="campaign-workspace campaign-inspection">
       <header className="campaign-workspace-header">
         <div>
-          <div className="tag-list">
-            <Badge>{campaign.state}</Badge>
-            {campaign.folderId && (
-              <span className="field-hint">
-                {
-                  workspace.folders?.find((f) => f.id === campaign.folderId)
-                    ?.name
-                }
-              </span>
+          <div className="campaign-context">
+            {campaigns.length > 1 && (
+              <select
+                aria-label="Campaign"
+                value=""
+                onChange={(e) => selectCampaign(e.target.value)}
+              >
+                <option value="" disabled>
+                  Switch campaign
+                </option>
+                {campaigns.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
             )}
+            {folder && <span>{folder.name}</span>}
+            {product && <span>{product.name}</span>}
+            <span>{campaign.state}</span>
+            <span>{settings.mail.mode}</span>
           </div>
           <h2>{campaign.name}</h2>
-          <p>
-            {contacts.length} contacts · {drafts.length} drafts ·{" "}
-            {approved.length} approved and held
-          </p>
         </div>
-        <BatchRelease campaignId={campaign.id} key={campaign.id} />
-        <Button
-          variant="primary"
-          disabled={!approved.length || busy}
-          onClick={() => open({ kind: "release", drafts: approved, campaign })}
-        >
-          <Send size={15} />
-          Release approved messages
-        </Button>
+        <div className="row-actions">
+          <Button onClick={() => onAnalytics(campaign.id)}>Analytics</Button>
+          {drafts.some((d) => ["Draft", "Approved"].includes(d.state)) && (
+            <BatchRelease campaignId={campaign.id} key={campaign.id} />
+          )}
+          {!!approved.length && (
+            <Button
+              variant="primary"
+              disabled={busy}
+              onClick={() =>
+                open({ kind: "release", drafts: approved, campaign })
+              }
+            >
+              <Send size={14} />
+              Release approved messages
+            </Button>
+          )}
+        </div>
       </header>
       <div
         className="view-tabs campaign-view-tabs"
@@ -193,7 +205,9 @@ export function CampaignsView({
               onClick={() => setTab(value)}
             >
               {value}
-              <span className="count-pill">{counts[value]}</span>
+              <span className="count-pill">
+                {value === "Replies" && !status ? "–" : counts[value]}
+              </span>
             </button>
           ),
         )}
@@ -206,115 +220,109 @@ export function CampaignsView({
       <div className="campaign-tab-content">
         {tab === "Overview" && (
           <>
-            <div className="campaign-next-actions">
-              <div>
-                <h3>Next actions</h3>
-                {status?.nextSteps?.length ? (
+            <div className="campaign-totals" aria-label="Message status">
+              <span>
+                <b>{drafts.filter((d) => d.state === "Draft").length}</b> Drafts
+              </span>
+              <span>
+                <b>{approved.length}</b> Approved
+              </span>
+              <span>
+                <b>{queueSize}</b> In progress
+              </span>
+              <span>
+                <b>{drafts.filter((d) => d.state === "Sent").length}</b>{" "}
+                Submitted
+              </span>
+              <span>
+                <b>{drafts.filter((d) => d.state === "Captured").length}</b>{" "}
+                Captured locally
+              </span>
+              {uncertain > 0 && (
+                <button
+                  className="text-button"
+                  onClick={() => setTab("Delivery")}
+                >
+                  {uncertain} uncertain
+                </button>
+              )}
+            </div>
+            <div className="campaign-notes">
+              {!!status?.blockers.length && (
+                <details>
+                  <summary>Blockers ({status.blockers.length})</summary>
                   <ul>
-                    {status.nextSteps.map((step, i) => (
-                      <li key={i}>{step}</li>
+                    {status.blockers.map((item) => (
+                      <li key={item.code}>
+                        <b>{item.count}</b> · {item.message}
+                      </li>
                     ))}
                   </ul>
-                ) : (
-                  <p>
-                    {contacts.length
-                      ? "Prepare or review a message for each contact."
-                      : "Add contacts or attach existing drafts to begin."}
-                  </p>
-                )}
-              </div>
-              <div className="row-actions">
-                <Button
-                  onClick={() => setTab("Review")}
-                  disabled={!contacts.length}
-                >
-                  <Check size={14} />
-                  Open review queue
-                </Button>
-                <Button
-                  disabled={busy || !contacts.length}
-                  onClick={() =>
-                    void mutate(
-                      "prepare_campaign",
-                      { campaignId: campaign.id, version: campaign.version },
-                      "Missing drafts prepared. Existing drafts were preserved.",
-                    )
-                  }
-                >
-                  <FileText size={14} />
-                  Prepare missing drafts
-                </Button>
-              </div>
+                </details>
+              )}
+              {!!warnings.length && (
+                <details>
+                  <summary>
+                    Address verification notes ({warnings.length})
+                  </summary>
+                  {warnings.map((item) => (
+                    <p key={item.contactId + item.message}>
+                      <strong>{item.name}</strong> · {item.message}
+                    </p>
+                  ))}
+                </details>
+              )}
+              {campaign.instructions && (
+                <details>
+                  <summary>Campaign brief</summary>
+                  <p className="preserve-lines">{campaign.instructions}</p>
+                </details>
+              )}
             </div>
-            <div className="campaign-counts">
-              <div>
-                <strong>{contacts.length}</strong>
-                <span>Contacts</span>
-              </div>
-              <div>
-                <strong>{contacts.filter((c) => !eligible(c)).length}</strong>
-                <span>Contact review</span>
-              </div>
-              <div>
-                <strong>
-                  {drafts.filter((d) => d.state === "Draft").length}
-                </strong>
-                <span>Message review</span>
-              </div>
-              <div>
-                <strong>{approved.length}</strong>
-                <span>Ready for release</span>
-              </div>
-              <div>
-                <strong>{sent.length}</strong>
-                <span>Submitted / captured</span>
-              </div>
-            </div>
-            {!!status?.blockers?.length && (
-              <div
-                className="campaign-blocker-list"
-                aria-label="Campaign blockers"
-              >
-                {status.blockers.map((item) => (
-                  <div className="note-card" key={item.code}>
-                    <strong>
-                      {item.count} · {item.message}
-                    </strong>
-                  </div>
-                ))}
-              </div>
-            )}
-            {!!warnings.length && (
-              <details className="campaign-warnings">
-                <summary>
-                  Address verification notes ({warnings.length})
-                </summary>
-                {warnings.map((item) => (
-                  <p key={item.contactId}>
-                    <strong>{item.name}</strong> · {item.message}
-                  </p>
-                ))}
-              </details>
-            )}
-            {campaign.instructions && (
-              <section className="campaign-brief">
-                <h3>Campaign brief</h3>
-                <p className="preserve-lines">{campaign.instructions}</p>
-              </section>
-            )}
             <CreatorDecisions
               campaign={campaign}
               key={campaign.id + campaign.version}
-            />
-            <CampaignMembership
-              key={campaign.id}
-              campaign={campaign}
               status={status}
               open={open}
-              onReview={() => setTab("Review")}
             />
-            <ExistingDrafts campaign={campaign} />
-            <CampaignProduct key={campaign.id} campaign={campaign} />
+            <div className="row-actions campaign-manual">
+              <Button
+                className="small"
+                disabled={!contacts.length}
+                onClick={() => open({ kind: "reviewContacts", contactIds })}
+              >
+                <Users size={14} />
+                Review contacts together
+              </Button>
+              <Button
+                className="small"
+                disabled={
+                  busy ||
+                  !contacts.some((c) => c.email) ||
+                  campaign.state === "Released"
+                }
+                onClick={() =>
+                  void mutate(
+                    "prepare_campaign",
+                    { campaignId: campaign.id, version: campaign.version },
+                    "Missing drafts prepared. Existing drafts were preserved.",
+                  )
+                }
+              >
+                <FileText size={14} />
+                Prepare missing drafts
+              </Button>
+            </div>
+            <CampaignMembership
+              key={campaign.id + ":members"}
+              campaign={campaign}
+              status={status}
+            />
+            <ExistingDrafts campaign={campaign} key={campaign.id + ":drafts"} />
+            <CampaignProduct
+              key={campaign.id + ":product"}
+              campaign={campaign}
+            />
             <CampaignSettings
               key={`${campaign.id}:settings`}
               campaign={campaign}
@@ -347,13 +355,9 @@ export function CampaignsView({
 function CampaignMembership({
   campaign,
   status,
-  open,
-  onReview,
 }: {
   campaign: Campaign;
   status: CampaignStatus | null;
-  open: OpenDialog;
-  onReview: () => void;
 }) {
   const { workspace, mutate, busy } = useApp();
   const ids = campaign.contactIds || campaign.audience || [];
@@ -361,9 +365,6 @@ function CampaignMembership({
   const locked = status
     ? !status.canEditMembership
     : campaign.state === "Released";
-  const contacts = ids
-    .map((id) => workspace.contacts.find((c) => c.id === id))
-    .filter((c): c is Contact => !!c);
   async function add() {
     if (
       await mutate(
@@ -380,99 +381,6 @@ function CampaignMembership({
   }
   return (
     <section className="campaign-members-section">
-      <div className="section-title">
-        <h3>Campaign contacts</h3>
-        <Button
-          className="small"
-          disabled={!contacts.length}
-          onClick={() => open({ kind: "reviewContacts", contactIds: ids })}
-        >
-          <Users size={14} />
-          Review contacts together
-        </Button>
-      </div>
-      <div className="table-scroll">
-        <table>
-          <thead>
-            <tr>
-              <th>Contact</th>
-              <th>Contact decision</th>
-              <th>Messages</th>
-              <th>Next action</th>
-              <th>
-                <span className="sr-only">Membership</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {contacts.map((c) => {
-              const drafts = workspace.drafts.filter(
-                (d) => d.campaignId === campaign.id && d.contactId === c.id,
-              );
-              const member = status?.members.find((m) => m.contactId === c.id);
-              return (
-                <tr key={c.id}>
-                  <td>
-                    <strong>{c.name}</strong>
-                    <small className="block">{c.email}</small>
-                  </td>
-                  <td>
-                    <Badge tone={eligible(c) ? "good" : "neutral"}>
-                      {contactReviewLabel(c)}
-                    </Badge>
-                  </td>
-                  <td>
-                    {drafts.length ? (
-                      <div className="tag-list">
-                        {[...new Set(drafts.map((d) => d.state))].map((s) => (
-                          <Badge key={s}>{labelState(s)}</Badge>
-                        ))}
-                      </div>
-                    ) : (
-                      <span className="field-hint">No draft yet</span>
-                    )}
-                  </td>
-                  <td>
-                    <button className="text-button" onClick={onReview}>
-                      {member?.nextSteps?.[0] ||
-                        (!eligible(c)
-                          ? "Review contact"
-                          : drafts.length
-                            ? "Review message"
-                            : "Prepare a draft")}
-                    </button>
-                  </td>
-                  <td>
-                    {!locked && (
-                      <Button
-                        className="small"
-                        variant="ghost"
-                        disabled={busy}
-                        onClick={() =>
-                          void mutate(
-                            "remove_campaign_contacts",
-                            {
-                              campaignId: campaign.id,
-                              version: campaign.version,
-                              contactIds: [c.id],
-                            },
-                            "Contact removed from campaign.",
-                          )
-                        }
-                      >
-                        Remove
-                      </Button>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-        {!contacts.length && (
-          <p className="inline-empty">This campaign has no contacts yet.</p>
-        )}
-      </div>
       {!locked ? (
         <details className="campaign-add-contacts">
           <summary>Add contacts to this campaign</summary>

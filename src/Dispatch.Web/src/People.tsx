@@ -1,7 +1,16 @@
 import { CreatorResearch } from "./Outreach";
-import { useState } from "react";
-import { Edit3, Mail, Plus, Search, ShieldCheck, Tag, X } from "lucide-react";
-import { Badge, Button, EmptyState } from "@unasserted/ui";
+import { useEffect, useRef, useState } from "react";
+import {
+  ArrowLeft,
+  ArrowUpRight,
+  Edit3,
+  Mail,
+  Plus,
+  Search,
+  ShieldCheck,
+  X,
+} from "lucide-react";
+import { Button, EmptyState } from "@unasserted/ui";
 import { useApp } from "./context";
 import { ResizablePanels } from "./WorkspaceLayout";
 import {
@@ -19,15 +28,48 @@ import {
   formatDate,
 } from "./types";
 import "./workflow.css";
+import "./people-minimal.css";
 
-export function ContactsView({ open }: { open: OpenDialog }) {
+export function ContactsView({
+  open,
+  initialContactId = "",
+}: {
+  open: OpenDialog;
+  initialContactId?: string;
+}) {
   const { workspace, mutate, busy } = useApp();
   const [criteria, setCriteria] = useState<ContactFilterCriteria>(emptyFilter);
   const [savedFilterId, setSavedFilterId] = useState("");
-  const [focused, setFocused] = useState("");
+  const [focused, setFocused] = useState(initialContactId);
+  const list = useRef<HTMLDivElement>(null);
+  const inspector = useRef<HTMLElement>(null);
+  const [section, setSection] = useState("Profile");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const contacts = workspace.contacts.filter((c) => filterMatches(c, criteria));
   const contact = contacts.find((c) => c.id === focused) || contacts[0];
+  const platforms = new Map<string, Set<string>>();
+  for (const channel of workspace.creatorChannels) {
+    const names = platforms.get(channel.contactId) ?? new Set<string>();
+    names.add(channel.platform);
+    platforms.set(channel.contactId, names);
+  }
+  // Keep the selected creator visible when arriving from global search.
+  useEffect(() => {
+    if (!initialContactId) return;
+    list.current
+      ?.querySelector(".contact-cell[aria-current=true]")
+      ?.scrollIntoView({ block: "nearest" });
+    if (window.matchMedia("(max-width: 1140px)").matches) {
+      inspector.current?.scrollIntoView({ block: "start" });
+    }
+  }, [initialContactId]);
+  function inspect(id: string) {
+    setFocused(id);
+    if (window.matchMedia("(max-width: 1140px)").matches) {
+      inspector.current?.focus({ preventScroll: true });
+      inspector.current?.scrollIntoView({ block: "start" });
+    }
+  }
   const tags = [...new Set(workspace.contacts.flatMap((c) => c.tags))].sort(
     (a, b) => a.localeCompare(b),
   );
@@ -78,7 +120,7 @@ export function ContactsView({ open }: { open: OpenDialog }) {
     );
   }
   const left = (
-    <div className="contacts-browser">
+    <div className="contacts-browser people-list" ref={list}>
       <div className="contacts-filter-bar">
         <div className="search-field">
           <Search size={16} />
@@ -100,7 +142,7 @@ export function ContactsView({ open }: { open: OpenDialog }) {
             setCriteria(contactFilterCriteria(filter));
           }}
         >
-          <option value="">All contacts / custom filter</option>
+          <option value="">All contacts</option>
           {(workspace.savedFilters || []).map((f) => (
             <option key={f.id} value={f.id}>
               {f.name}
@@ -167,7 +209,7 @@ export function ContactsView({ open }: { open: OpenDialog }) {
             )
           }
         >
-          <option value="">All review states</option>
+          <option value="">All permissions</option>
           <option value="Unreviewed">Needs review</option>
           <option value="Approved">Authorized</option>
           <option value="Declined">Not authorized</option>
@@ -180,7 +222,7 @@ export function ContactsView({ open }: { open: OpenDialog }) {
             if (e.target.value) toggleTag(e.target.value);
           }}
         >
-          <option value="">Filter by tag…</option>
+          <option value="">All tags</option>
           {tags
             .filter((t) => !criteria.tagsAll.includes(t))
             .map((t) => (
@@ -188,34 +230,21 @@ export function ContactsView({ open }: { open: OpenDialog }) {
             ))}
         </select>
       </div>
-      <div className="contact-tags-navigation" aria-label="Tag filters">
-        <Tag size={14} />
-        {(criteria.tagsAll.length ? criteria.tagsAll : tags.slice(0, 9)).map(
-          (tag) => (
+      {criteria.tagsAll.length > 0 && (
+        <div className="contact-tags-navigation" aria-label="Tag filters">
+          {criteria.tagsAll.map((tag) => (
             <button
               key={tag}
-              className={
-                criteria.tagsAll.includes(tag)
-                  ? "tag-filter active"
-                  : "tag-filter"
-              }
-              aria-pressed={criteria.tagsAll.includes(tag)}
+              className="tag-filter active"
+              aria-label={`Remove tag filter ${tag}`}
               onClick={() => toggleTag(tag)}
             >
               {tag}
-              {criteria.tagsAll.includes(tag) && <X size={11} />}
+              <X size={11} />
             </button>
-          ),
-        )}
-        {criteria.tagsAll.length > 0 && (
-          <span className="field-hint">Matches all selected tags</span>
-        )}
-        {!tags.length && (
-          <span className="field-hint">
-            Add tags to organize your contacts.
-          </span>
-        )}
-      </div>
+          ))}
+        </div>
+      )}
       <div className="contacts-count-line">
         <span>{contacts.length} matching contacts</span>
         <span>{contacts.filter(eligible).length} authorized</span>
@@ -272,7 +301,7 @@ export function ContactsView({ open }: { open: OpenDialog }) {
       {!workspace.contacts.length ? (
         <EmptyState
           icon={<Mail />}
-          title="Bring your contacts together"
+          title="No contacts yet"
           action={
             <Button variant="primary" onClick={() => open({ kind: "contact" })}>
               <Plus />
@@ -280,9 +309,7 @@ export function ContactsView({ open }: { open: OpenDialog }) {
             </Button>
           }
         >
-          Add a contact or let an agent prepare profiles with sources, tags, and
-          proposed review findings. You can prepare a campaign before connecting
-          email.
+          Profiles added here or through MCP will appear in this list.
         </EmptyState>
       ) : (
         <div className="table-scroll">
@@ -301,81 +328,86 @@ export function ContactsView({ open }: { open: OpenDialog }) {
                   />
                 </th>
                 <th>Contact</th>
-                <th>Tags</th>
-                <th>Review</th>
+                <th>Platform</th>
+                <th>Language</th>
+                <th>Email status</th>
               </tr>
             </thead>
             <tbody>
-              {contacts.map((c) => (
-                <tr
-                  key={c.id}
-                  className={c.id === contact?.id ? "selected" : ""}
-                >
-                  <td>
-                    <input
-                      type="checkbox"
-                      aria-label={`Select ${c.name}`}
-                      checked={selected.has(c.id)}
-                      onChange={(e) => toggle(c.id, e.target.checked)}
-                    />
-                  </td>
-                  <td>
-                    <button
-                      className="contact-cell"
-                      onClick={() => setFocused(c.id)}
-                    >
-                      <span>
-                        <strong>{c.name}</strong>
-                        <small>{c.email}</small>
-                        <small>
-                          {[c.region, c.language].filter(Boolean).join(" · ")}
-                        </small>
-                        {c.tags.length > 0 && (
-                          <small className="mobile-contact-tags">
-                            {c.tags.join(" · ")}
+              {contacts.map((c, index) => {
+                const active = c.id === contact?.id;
+                const platform = [...(platforms.get(c.id) ?? [])].join(", ");
+                const status = c.suppressed
+                  ? "Suppressed"
+                  : c.evidenceHold || c.routeHold
+                    ? "On hold"
+                    : c.email
+                      ? contactReviewLabel(c)
+                      : "No email";
+                return (
+                  <tr
+                    key={c.id}
+                    className={active ? "selected" : ""}
+                    onClick={(event) => {
+                      if (!(event.target as Element).closest("input,button"))
+                        inspect(c.id);
+                    }}
+                  >
+                    <td>
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${c.name}`}
+                        checked={selected.has(c.id)}
+                        onChange={(e) => toggle(c.id, e.target.checked)}
+                      />
+                    </td>
+                    <td>
+                      <button
+                        className="contact-cell"
+                        aria-current={active}
+                        onClick={() => inspect(c.id)}
+                        onKeyDown={(event) => {
+                          if (
+                            event.key !== "ArrowUp" &&
+                            event.key !== "ArrowDown"
+                          )
+                            return;
+                          event.preventDefault();
+                          const next =
+                            index + (event.key === "ArrowUp" ? -1 : 1);
+                          if (!contacts[next]) return;
+                          setFocused(contacts[next].id);
+                          list.current
+                            ?.querySelectorAll<HTMLButtonElement>(
+                              ".contact-cell",
+                            )
+                            [next]?.focus();
+                        }}
+                      >
+                        <span>
+                          <strong>{c.name}</strong>
+                          <small>
+                            {c.email || c.region || platform || "—"}
                           </small>
-                        )}
-                      </span>
-                    </button>
-                  </td>
-                  <td>
-                    <div className="tag-list">
-                      {c.tags.slice(0, 3).map((t) => (
-                        <button
-                          className="tag-filter"
-                          key={t}
-                          onClick={() => toggleTag(t)}
-                        >
-                          {t}
-                        </button>
-                      ))}
-                      {c.tags.length > 3 && <small>+{c.tags.length - 3}</small>}
-                    </div>
-                  </td>
-                  <td>
-                    <button
-                      className="review-contact-link"
-                      onClick={() =>
-                        open({ kind: "reviewContacts", contactIds: [c.id] })
-                      }
-                    >
-                      <Badge
-                        tone={
-                          eligible(c)
-                            ? "good"
-                            : c.suppressed ||
-                                c.submissionPreference === "NoPitches"
-                              ? "warning"
-                              : "neutral"
+                        </span>
+                      </button>
+                    </td>
+                    <td title={platform}>{platform || "—"}</td>
+                    <td title={c.region}>{c.language || "—"}</td>
+                    <td>
+                      <button
+                        className="review-contact-link"
+                        title={`Review ${c.name}`}
+                        onClick={() =>
+                          open({ kind: "reviewContacts", contactIds: [c.id] })
                         }
                       >
-                        {contactReviewLabel(c)}
-                      </Badge>
-                      <span>Review contact</span>
-                    </button>
-                  </td>
-                </tr>
-              ))}
+                        {status}
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
           {!contacts.length && (
@@ -386,71 +418,108 @@ export function ContactsView({ open }: { open: OpenDialog }) {
     </div>
   );
   const right = contact ? (
-    <aside className="contact-inspector">
-      <div className="inspector-actions">
-        <Button
-          variant="primary"
-          onClick={() =>
-            open({ kind: "reviewContacts", contactIds: [contact.id] })
-          }
-        >
-          <ShieldCheck size={15} />
-          Review contact
-        </Button>
-        <Button
-          className="icon-button"
-          variant="ghost"
-          aria-label={`Edit ${contact.name}`}
-          onClick={() => open({ kind: "contact", contact })}
-        >
-          <Edit3 size={16} />
-        </Button>
-      </div>
-      <ContactEvidence
-        contact={contact}
-        proposal={latestProposal(
-          contact,
-          workspace.contactReviewProposals || [],
-        )}
-      />
-      <div className="tag-list">
-        {contact.tags.map((tag) => (
+    <aside
+      className="contact-inspector people-detail"
+      aria-label={contact.name}
+      tabIndex={-1}
+      ref={inspector}
+    >
+      <button
+        className="people-back"
+        onClick={() => {
+          list.current
+            ?.querySelector<HTMLButtonElement>(
+              ".contact-cell[aria-current=true]",
+            )
+            ?.focus();
+          list.current?.scrollIntoView({ block: "start" });
+        }}
+      >
+        <ArrowLeft size={14} /> All contacts
+      </button>
+      <div className="people-tabs" role="group" aria-label="Contact details">
+        {["Profile", "Campaigns & decisions", "Correspondence"].map((label) => (
           <button
-            className="tag-filter"
-            key={tag}
-            onClick={() => toggleTag(tag)}
+            key={label}
+            aria-pressed={section === label}
+            onClick={() => setSection(label)}
           >
-            {tag}
+            {label}
           </button>
         ))}
       </div>
-      <div className="row-actions">
-        <Button onClick={() => open({ kind: "draft", contactId: contact.id })}>
-          <Mail />
-          Write message
-        </Button>
-        <Button
-          onClick={() =>
-            open({ kind: "addToCampaign", contactIds: [contact.id] })
-          }
-        >
-          Add contact to campaign
-        </Button>
-      </div>
-      <CreatorResearch key={contact.id} contact={contact} />
-      <ContactHistory contact={contact} open={open} />
-      <section>
-        <Button
-          className="small"
-          disabled={busy}
-          onClick={() => void suppress(contact)}
-        >
-          {contact.suppressed ? "Remove suppression" : "Suppress contact"}
-        </Button>
-        {contact.suppressionReason && (
-          <p className="field-hint">{contact.suppressionReason}</p>
-        )}
-      </section>
+      {section !== "Profile" && <h2>{contact.name}</h2>}
+      {section === "Profile" && (
+        <>
+          <div className="inspector-actions">
+            <Button
+              className="small"
+              onClick={() =>
+                open({ kind: "reviewContacts", contactIds: [contact.id] })
+              }
+            >
+              <ShieldCheck size={15} />
+              Review contact
+            </Button>
+            <Button
+              className="icon-button"
+              variant="ghost"
+              aria-label={`Edit ${contact.name}`}
+              title="Edit contact"
+              onClick={() => open({ kind: "contact", contact })}
+            >
+              <Edit3 size={15} />
+            </Button>
+            {contact.email && (
+              <Button
+                className="icon-button"
+                variant="ghost"
+                aria-label="Write message"
+                title="Write message"
+                onClick={() => open({ kind: "draft", contactId: contact.id })}
+              >
+                <Mail size={15} />
+              </Button>
+            )}
+          </div>
+          <ContactEvidence
+            contact={contact}
+            proposal={latestProposal(contact, workspace.contactReviewProposals)}
+          />
+          <ContactRoutes contact={contact} />
+          <div className="tag-list">
+            {contact.tags.map((tag) => (
+              <button
+                className="tag-filter"
+                key={tag}
+                aria-pressed={criteria.tagsAll.includes(tag)}
+                onClick={() => toggleTag(tag)}
+              >
+                {tag}
+              </button>
+            ))}
+          </div>
+          <CreatorResearch key={contact.id} contact={contact} />
+          <section>
+            <Button
+              className="small"
+              disabled={busy}
+              onClick={() => void suppress(contact)}
+            >
+              {contact.suppressed ? "Remove suppression" : "Suppress contact"}
+            </Button>
+            {contact.suppressionReason && (
+              <p className="field-hint">{contact.suppressionReason}</p>
+            )}
+          </section>
+        </>
+      )}
+      {section === "Campaigns & decisions" && (
+        <CampaignHistory contact={contact} open={open} />
+      )}
+      {section === "Correspondence" && (
+        <ContactHistory key={contact.id} contact={contact} open={open} />
+      )}
     </aside>
   ) : (
     <EmptyState title="Choose a contact" icon={<Mail />}>
@@ -462,9 +531,148 @@ export function ContactsView({ open }: { open: OpenDialog }) {
       id="dispatch.contacts"
       left={left}
       right={right}
-      defaultWidth={620}
+      defaultWidth={680}
       minWidth={320}
     />
+  );
+}
+
+function ContactRoutes({ contact }: { contact: Contact }) {
+  const { workspace } = useApp();
+  const routes = workspace.contactRoutes.filter(
+    (r) => r.contactId === contact.id,
+  );
+  return (
+    <section className="people-routes">
+      <h3>Contact routes</h3>
+      <small>
+        {[contact.language, contact.region].filter(Boolean).join(" · ")}
+      </small>
+      {routes.map((route) => (
+        <div key={JSON.stringify([route.kind, route.destination])}>
+          <strong>
+            {route.kind} · {route.status}
+          </strong>
+          {/^https?:\/\//i.test(route.destination) ? (
+            <a href={route.destination} target="_blank" rel="noreferrer">
+              {route.destination}
+            </a>
+          ) : (
+            <p>{route.destination}</p>
+          )}
+          {route.notes && <p>{route.notes}</p>}
+          {/^https?:\/\//i.test(route.source) && (
+            <a href={route.source} target="_blank" rel="noreferrer">
+              Source <ArrowUpRight size={13} />
+            </a>
+          )}
+        </div>
+      ))}
+      {!routes.length && (
+        <p>{contact.email ? "Email only" : "No route recorded"}</p>
+      )}
+    </section>
+  );
+}
+
+function CampaignHistory({
+  contact,
+  open,
+}: {
+  contact: Contact;
+  open: OpenDialog;
+}) {
+  const { workspace, selectCampaign } = useApp();
+  const history = workspace.selectionHistory.filter(
+    (h) => h.contactId === contact.id,
+  );
+  const campaigns = workspace.campaigns.filter(
+    (c) =>
+      c.contactIds.includes(contact.id) ||
+      history.some((h) => h.campaignId === c.id),
+  );
+  const proposals = workspace.contactReviewProposals.filter(
+    (p) => p.contactId === contact.id,
+  );
+  return (
+    <section className="people-history">
+      <Button
+        className="small"
+        onClick={() =>
+          open({ kind: "addToCampaign", contactIds: [contact.id] })
+        }
+      >
+        <Plus size={14} /> Add contact to campaign
+      </Button>
+      {!campaigns.length && <p>No campaign history yet.</p>}
+      {campaigns.map((campaign) => {
+        const decisions = history
+          .filter((h) => h.campaignId === campaign.id)
+          .reverse();
+        return (
+          <article key={campaign.id}>
+            <button onClick={() => selectCampaign(campaign.id)}>
+              {campaign.name} <ArrowUpRight size={14} />
+            </button>
+            <p>
+              {campaign.state} · {decisions[0]?.choice || "Candidate"}
+              {!campaign.contactIds.includes(contact.id) &&
+                " · Outside audience"}
+            </p>
+            {decisions.map((d, i) => (
+              <div key={i}>
+                <small>
+                  {d.choice} · {d.actor} · {formatDate(d.at)}
+                </small>
+                <p>{d.reason}</p>
+                {d.evidence
+                  .filter((url) => /^https?:\/\//i.test(url))
+                  .map((url) => (
+                    <a key={url} href={url} target="_blank" rel="noreferrer">
+                      {url}
+                    </a>
+                  ))}
+              </div>
+            ))}
+          </article>
+        );
+      })}
+      <h3>Contact review</h3>
+      {contact.reviewedAt && (
+        <small>
+          {contact.reviewedBy} · {formatDate(contact.reviewedAt)}
+        </small>
+      )}
+      <p>{contactReviewLabel(contact)}</p>
+      {contact.reviewNote && <p>{contact.reviewNote}</p>}
+      {proposals.reverse().map((p) => (
+        <details key={p.id}>
+          <summary>
+            {p.status} · {p.proposedBy} · {formatDate(p.proposedAt)}
+          </summary>
+          <p>
+            {p.email} · {p.addressStatus} · {p.submissionPreference}
+          </p>
+          <p>{p.summary}</p>
+          {p.submissionRestrictions && <p>{p.submissionRestrictions}</p>}
+          {p.evidence.map((e, i) => (
+            <p key={i}>
+              {/^https?:\/\//i.test(e.url) && (
+                <a href={e.url} target="_blank" rel="noreferrer">
+                  {e.url}
+                </a>
+              )}
+              {e.note}
+            </p>
+          ))}
+          {p.reviewedAt && (
+            <small>
+              {p.reviewedBy} · {formatDate(p.reviewedAt)}
+            </small>
+          )}
+        </details>
+      ))}
+    </section>
   );
 }
 

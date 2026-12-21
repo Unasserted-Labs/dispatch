@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ArrowUpRight, Box, Plus } from "lucide-react";
+import { ArrowUpRight, Box, Plus, Search } from "lucide-react";
 import { Badge, Button, EmptyState, Field, Modal } from "@unasserted/ui";
 import { useApp } from "./context";
 import { action } from "./api";
@@ -12,6 +12,7 @@ import type {
   Product,
 } from "./types";
 import { Inventory } from "./Inventory";
+import "./inspect-minimal.css";
 
 function Source({ url, label }: { url: string; label?: string }) {
   return /^https?:\/\//i.test(url) ? (
@@ -28,9 +29,19 @@ function values(form: HTMLFormElement) {
   return (field: string) => String(data.get(field) ?? "").trim();
 }
 
-export function ProductsView() {
+export function ProductsView({
+  initialProductId = "",
+}: {
+  initialProductId?: string;
+}) {
   const { workspace, mutate, busy, selectCampaign } = useApp();
-  const [selected, setSelected] = useState("");
+  const [selected, setSelected] = useState(initialProductId);
+  const [query, setQuery] = useState("");
+  const matches = workspace.products.filter((p) =>
+    `${p.name} ${p.storeUrl}`
+      .toLowerCase()
+      .includes(query.trim().toLowerCase()),
+  );
   const [editing, setEditing] = useState<Product | "new" | null>(null);
   const current =
     workspace.products.find((p) => p.id === selected) ?? workspace.products[0];
@@ -65,6 +76,7 @@ export function ProductsView() {
     );
     if (result) {
       setSelected(result.id);
+      setQuery("");
       setEditing(null);
     }
   }
@@ -73,13 +85,43 @@ export function ProductsView() {
     <>
       {!current ? (
         <EmptyState icon={<Box />} title="Add your first product" action={add}>
-          Keep a single set of facts and links for each game across campaigns.
+          Share approved facts, assets and links across campaigns.
         </EmptyState>
       ) : (
-        <div className="product-layout">
+        <div className="product-layout product-inspector">
           <div className="product-list">
             {add}
-            {workspace.products.map((p) => (
+            <select
+              className="product-switcher"
+              aria-label="Selected product"
+              value={current.id}
+              onChange={(e) => {
+                setSelected(e.target.value);
+                setQuery("");
+              }}
+            >
+              {workspace.products.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name} · Revision {p.version}
+                </option>
+              ))}
+            </select>
+            {(workspace.products.length > 5 || query) && (
+              <label className="search-field">
+                <Search size={15} />
+                <input
+                  type="search"
+                  aria-label="Search products"
+                  placeholder="Search products"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                />
+              </label>
+            )}
+            {!matches.length && (
+              <p className="field-hint">No matching products.</p>
+            )}
+            {matches.map((p) => (
               <button
                 type="button"
                 key={p.id}
@@ -104,12 +146,14 @@ export function ProductsView() {
               </Button>
             </div>
             <Source url={current.storeUrl} />
-            <div className="tag-list">
-              {current.languages.map((l) => (
-                <Badge key={l}>{l}</Badge>
-              ))}
-            </div>
-            <p className="preserve-lines">{current.facts}</p>
+            {!!current.languages.length && (
+              <p className="field-hint">
+                Languages · {current.languages.join(", ")}
+              </p>
+            )}
+            <p className="preserve-lines">
+              {current.facts || "No product facts recorded."}
+            </p>
             {!!current.assets.length && (
               <section>
                 <h3>Press assets</h3>
@@ -131,12 +175,16 @@ export function ProductsView() {
                       onClick={() => selectCampaign(c.id)}
                     >
                       {c.name}
+                      {c.state === "Archived" && " · Archived"}
+                      <ArrowUpRight size={13} />
                     </Button>
                   ))}
                 </div>
               ) : (
                 <p className="field-hint">
-                  Choose an approved product in a campaign’s Overview.
+                  {current.approved
+                    ? "No linked campaigns yet."
+                    : "Approve a revision before linking a campaign."}
                 </p>
               )}
             </section>
@@ -511,9 +559,13 @@ type Report = Metrics & {
   byLanguage: (Metrics & { language: string })[];
 };
 
-export function AnalyticsView() {
+export function AnalyticsView({
+  initialCampaignId = "",
+}: {
+  initialCampaignId?: string;
+}) {
   const { workspace, mutate, busy } = useApp();
-  const [campaignId, setCampaignId] = useState("");
+  const [campaignId, setCampaignId] = useState(initialCampaignId);
   const [editing, setEditing] = useState<Coverage | "new" | "import" | null>(
     null,
   );
@@ -569,7 +621,7 @@ export function AnalyticsView() {
       ] as const)
     : [];
   return (
-    <div className="outreach-detail">
+    <div className="outreach-detail report-inspector">
       <div className="row-actions">
         <select
           aria-label="Report campaign"
@@ -614,8 +666,8 @@ export function AnalyticsView() {
             ))}
           </div>
           <p className="field-hint">
-            Local captures do not count as submissions. A dash means no wishlist
-            data has been entered.
+            Submissions exclude local captures.
+            {data.wishlists == null && " Wishlist data unavailable."}
           </p>
           {!!data.byLanguage.length && (
             <section>

@@ -13,6 +13,7 @@ import "./dispatch.css";
 import "./shell.css";
 import "./workflow.css";
 import "./outreach.css";
+import "./minimal.css";
 import { applyTheme, readTheme } from "./theme";
 
 applyTheme(readTheme());

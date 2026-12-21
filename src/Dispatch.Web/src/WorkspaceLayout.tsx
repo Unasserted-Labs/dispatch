@@ -31,12 +31,7 @@ export function useWorkspaceLayout() {
     }
   });
   const [preferredSidebarWidth, setSidebarWidth] = useState(() =>
-    readNumber(
-      "dispatch.layout.sidebarWidth",
-      window.innerWidth >= 1600 ? 285 : window.innerWidth <= 1360 ? 248 : 270,
-      220,
-      440,
-    ),
+    readNumber("dispatch.layout.sidebarWidth", 232, 220, 440),
   );
   const [resizing, setResizing] = useState(false);
   const [viewportWidth, setViewportWidth] = useState(window.innerWidth);
@@ -64,10 +59,7 @@ export function useWorkspaceLayout() {
       setSidebarWidth(
         Math.round(Math.max(220, Math.min(maxSidebarWidth, width))),
       ),
-    resetSidebar: () =>
-      setSidebarWidth(
-        window.innerWidth >= 1600 ? 285 : window.innerWidth <= 1360 ? 248 : 270,
-      ),
+    resetSidebar: () => setSidebarWidth(232),
     resizing,
     setResizing,
   };

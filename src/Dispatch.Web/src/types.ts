@@ -315,6 +315,8 @@ export interface Settings {
   apiKeyConfigured: boolean;
 }
 export type Page =
+  | "Overview"
+  | "Activity"
   | "Inbox"
   | "Approvals"
   | "Products"
