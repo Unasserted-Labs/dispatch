@@ -1,202 +1,90 @@
 using System.Text.Json;
 using Dispatch.Domain;
 using Microsoft.Data.Sqlite;
-using Microsoft.EntityFrameworkCore;
+using static Dispatch.Domain.Rules;
 
 namespace Dispatch.Persistence;
 
-/// <summary>
-/// One local process owns the database. Each command gets its own short-lived tracking
-/// context. The caller mutates the domain graph, and only changed rows are persisted.
-/// Network calls must remain outside Update.
-/// </summary>
+// The active mailbox has its own SQLite file, including settings, jobs, credentials and grants.
+// Operations are serialized by the application, with no transaction held while waiting on a network.
 public sealed class DispatchStore : IDisposable
 {
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
-    private readonly object _gate = new();
-    private readonly DbContextOptions<DispatchDbContext> _options;
-    private readonly FileStream _processLock;
-    public string DataDirectory { get; }
-
-    private void BackupBeforeUpgrade(DispatchDbContext db)
+    readonly SqliteConnection db;
+    SqliteTransaction? transaction;
+    public string MailboxId { get; }
+    public string Address { get; }
+    public DispatchStore(string directory, string id, string? address = null)
     {
-        var folder = Path.Combine(DataDirectory, "backups");
-        Directory.CreateDirectory(folder);
-        var path = Path.Combine(folder, $"pre-upgrade-{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}.db");
-        var temporary = path + ".partial";
-        try
-        {
-            var source = (SqliteConnection)db.Database.GetDbConnection();
-            using (var backup = new SqliteConnection(new SqliteConnectionStringBuilder {
-                DataSource = temporary, Pooling = false
-            }.ToString()))
-            {
-                backup.Open();
-                source.BackupDatabase(backup);
-                using var check = backup.CreateCommand();
-                check.CommandText = "PRAGMA integrity_check";
-                if (check.ExecuteScalar() as string != "ok") throw new InvalidDataException("Backup integrity check failed.");
-                check.CommandText = "PRAGMA foreign_key_check";
-                if (check.ExecuteScalar() != null) throw new InvalidDataException("Backup has broken references.");
-            }
-            File.Move(temporary, path);
-        }
-        catch (Exception error)
-        {
-            throw new InvalidOperationException("Could not verify the pre-upgrade backup. Migration stopped.", error);
-        }
-        finally { File.Delete(temporary); }
+        if (!Guid.TryParseExact(id, "N", out _)) throw new DomainError("Invalid mailbox.");
+        MailboxId = id;
+        var path = Path.Combine(directory, id + ".sqlite");
+        if (address == null && !File.Exists(path)) throw new DomainError("Mailbox not found.", 404);
+        db = new(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString());
+        db.Open();
+        Run("""
+            PRAGMA journal_mode=WAL;
+            PRAGMA secure_delete=ON;
+            CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS messages(
+              id TEXT PRIMARY KEY, thread TEXT NOT NULL, external TEXT NOT NULL UNIQUE, mid TEXT,
+              native TEXT, sender TEXT NOT NULL, recipient TEXT NOT NULL, subject TEXT NOT NULL, body TEXT NOT NULL,
+              at INTEGER NOT NULL, direction TEXT NOT NULL, safe INTEGER NOT NULL, state TEXT NOT NULL,
+              reference TEXT, imported INTEGER NOT NULL);
+            CREATE INDEX IF NOT EXISTS chronology ON messages(thread,at DESC);
+            CREATE INDEX IF NOT EXISTS rfc ON messages(mid);
+            CREATE INDEX IF NOT EXISTS nativeThreads ON messages(native);
+            CREATE TABLE IF NOT EXISTS contacts(email TEXT PRIMARY KEY,name TEXT,tags TEXT,notes TEXT);
+            CREATE TABLE IF NOT EXISTS activity(id INTEGER PRIMARY KEY, at INTEGER, actor TEXT, action TEXT, detail TEXT, thread TEXT, task TEXT);
+            """);
+        if (address != null) Set("address", Email(address));
+        Address = Get("address", "");
     }
-
-    public DispatchStore(string directory)
+    public void Dispose() => db.Dispose();
+    SqliteCommand Command(string sql, params object?[] values)
     {
-        DataDirectory = Path.GetFullPath(directory);
-        Directory.CreateDirectory(DataDirectory);
-        if (!OperatingSystem.IsWindows())
-            File.SetUnixFileMode(DataDirectory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        try
-        {
-            _processLock = new FileStream(Path.Combine(DataDirectory, "dispatch.lock"), FileMode.OpenOrCreate,
-                FileAccess.ReadWrite, FileShare.None);
-        }
-        catch (IOException)
-        {
-            throw new InvalidOperationException("Another DISPATCH process is using this data directory.");
-        }
-
-        try
-        {
-            var connection = new SqliteConnectionStringBuilder {
-                DataSource = Path.Combine(DataDirectory, "dispatch-v2.db"),
-                ForeignKeys = true
-            };
-            _options = new DbContextOptionsBuilder<DispatchDbContext>()
-                .UseSqlite(connection.ToString()).Options;
-            using var db = Open();
-            if (File.Exists(connection.DataSource) && new FileInfo(connection.DataSource).Length > 0 &&
-                db.Database.GetPendingMigrations().Any())
-                BackupBeforeUpgrade(db);
-            db.Database.ExecuteSqlRaw("PRAGMA journal_mode=WAL");
-            db.Database.Migrate();
-        }
-        catch
-        {
-            _processLock.Dispose();
-            throw;
-        }
+        var cmd = db.CreateCommand();
+        cmd.Transaction = transaction;
+        cmd.CommandText = sql;
+        for (var i = 0; i < values.Length; i++) cmd.Parameters.AddWithValue("$" + i, values[i] ?? DBNull.Value);
+        return cmd;
     }
-
-    private DispatchDbContext Open()
+    public int Run(string sql, params object?[] values)
     {
-        var db = new DispatchDbContext(_options);
-        try
-        {
-            db.Database.OpenConnection();
-            db.Database.ExecuteSqlRaw("PRAGMA synchronous=FULL");
-            return db;
-        }
-        catch
-        {
-            db.Dispose();
-            throw;
-        }
+        using var cmd = Command(sql, values);
+        return cmd.ExecuteNonQuery();
     }
-
-    public List<WorkspaceHeader> List() => Headers(_ => true);
-
-    // Avoid materializing every contact and message on idle worker ticks. Claims and
-    // eligibility are still rechecked inside Update when a queue has pending work.
-    public List<WorkspaceHeader> WorkspacesWithQueuedDeliveries() =>
-        Headers(w => w.Deliveries.Any(d => d.State == "Queued"));
-
-    public List<WorkspaceHeader> WorkspacesWithPendingReplies() =>
-        Headers(w => w.ReplyJobs.Any(j => j.State == "Pending"));
-
-    private List<WorkspaceHeader> Headers(System.Linq.Expressions.Expression<Func<Workspace, bool>> filter)
+    public object? Scalar(string sql, params object?[] values)
     {
-        lock (_gate)
-        {
-            using var db = Open();
-            return db.Workspaces.Where(filter).OrderBy(w => w.Name)
-                .Select(w => new WorkspaceHeader(w.Id, w.Name, w.Revision)).ToList();
-        }
+        using var cmd = Command(sql, values);
+        return cmd.ExecuteScalar();
     }
-
-    public Workspace Create(string name)
+    public List<Dictionary<string,object?>> Rows(string sql, params object?[] values)
     {
-        if (string.IsNullOrWhiteSpace(name) || name.Length > 120)
-            throw new DomainError("A workspace name of 1–120 characters is required.");
-        lock (_gate)
+        using var cmd = Command(sql, values);
+        using var reader = cmd.ExecuteReader();
+        List<Dictionary<string,object?>> rows = [];
+        while (reader.Read())
         {
-            var w = new Workspace { Name = name.Trim() };
-            using var db = Open();
-            db.Workspaces.Add(w);
-            db.SaveChanges();
-            return w;
+            var row = new Dictionary<string,object?>();
+            for (int i = 0; i < reader.FieldCount; i++)
+                row[reader.GetName(i)] = reader.IsDBNull(i) ? null : reader.GetValue(i);
+            rows.Add(row);
         }
+        return rows;
     }
-
-    public Workspace Read(string id)
+    public void Atomic(Action work)
     {
-        lock (_gate)
-        {
-            using var db = Open();
-            return db.LoadWorkspace(id);
-        }
+        if (transaction != null) { work(); return; }
+        using var tx = db.BeginTransaction();
+        transaction = tx;
+        try { work(); tx.Commit(); }
+        finally { transaction = null; }
     }
-
-    public T Update<T>(string id, Func<Workspace,T> change)
-    {
-        lock (_gate)
-        {
-            using var db = Open();
-            using var tx = db.Database.BeginTransaction();
-            var workspace = db.LoadWorkspace(id);
-            var result = change(workspace);
-            workspace.Revision++;
-            db.SyncRecipients(workspace);
-            try
-            {
-                db.SaveChanges();
-                tx.Commit();
-            }
-            catch (DbUpdateConcurrencyException)
-            {
-                throw new DomainError("A record was modified. Refresh and review your changes.", 409);
-            }
-            catch (DbUpdateException ex) when (ex.InnerException is SqliteException { SqliteErrorCode: 19 })
-            {
-                throw new DomainError("A duplicate or invalid relationship prevented the update.", 409);
-            }
-            return result;
-        }
-    }
-
-    public T Get<T>(string key, T fallback)
-    {
-        lock (_gate)
-        {
-            using var db = Open();
-            var setting = db.Settings.Find(key);
-            return setting is null ? fallback : JsonSerializer.Deserialize<T>(setting.Value, Json)!;
-        }
-    }
-
-    public void Set<T>(string key, T value) => SetMany((key, value!));
-
-    public void SetMany(params (string Key, object Value)[] values)
-    {
-        lock (_gate)
-        {
-            using var db = Open();
-            foreach (var (key, value) in values)
-            {
-                var setting = db.Settings.Find(key) ?? db.Settings.Add(new Setting { Key = key }).Entity;
-                setting.Value = JsonSerializer.Serialize(value, Json);
-            }
-            db.SaveChanges();
-        }
-    }
-
-    public void Dispose() => _processLock.Dispose();
+    public T Get<T>(string key, T fallback) => Scalar("SELECT value FROM settings WHERE key=$0", key) is string data
+        ? JsonSerializer.Deserialize<T>(data, Json)! : fallback;
+    public void Set<T>(string key, T value) =>
+        Run("INSERT OR REPLACE INTO settings VALUES($0,$1)", key, JsonSerializer.Serialize(value, Json));
+    public void Log(string actor, string action, string detail, string? thread = null, string? task = null) =>
+        Run("INSERT INTO activity(at,actor,action,detail,thread,task) VALUES($0,$1,$2,$3,$4,$5)", Now, actor, action, detail, thread, task);
 }

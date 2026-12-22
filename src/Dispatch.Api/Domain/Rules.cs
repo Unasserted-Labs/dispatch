@@ -49,31 +49,17 @@ public static class Rules
         if (!input.TryGetProperty("offset", out var v)) return 0;
         return v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var offset) && offset >= 0 ? offset : throw new DomainError("Offset must be a nonnegative integer.");
     }
-    public static void Version(Record value, JsonElement input)
-    {
-        if (!input.TryGetProperty("version", out var v) || v.ValueKind != JsonValueKind.Number || !v.TryGetInt32(out var expected) || expected != value.Version) throw new DomainError("This item changed. Refresh and review its latest version.", 409);
-    }
-    public static T Find<T>(IEnumerable<T> values, string id) where T : Record => values.SingleOrDefault(x => x.Id == id) ?? throw new DomainError("Item not found in this workspace.", 404);
-    public static bool Eligible(Contact c) => c.Email.Length > 0 && !c.EvidenceHold && !c.RouteHold && !c.Suppressed && c.OutreachAuthorization == "Approved" && c.AddressStatus != "Invalid" &&
-        c.SubmissionPreference != "NoPitches" && (c.SubmissionPreference != "OptInOnly" || c.ContactBasis == "OptedIn");
     public static string Hash(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
-    public static string ApprovalHash(Draft d, Contact c, Conversation t, string transportIdentity) => Hash(JsonSerializer.Serialize(new { hashVersion = 3, d.ReservationId, d.Id, d.Version, d.To, d.Subject, d.Body, d.NotBefore, d.ContextVersion, recipient = c.Email, policyVersion = c.PolicyVersion, threadVersion = t.Version, transportIdentity }));
-    public static string PolicyFingerprint(Contact c) => Hash(JsonSerializer.Serialize(new { c.Name, c.Email, c.ContactBasis, c.Suppressed, c.AddressStatus, c.SubmissionPreference, c.SubmissionRestrictions, c.OutreachAuthorization, c.ReviewNote, c.ReviewEvidence }));
-    public static bool Protected(Draft d) => d.State is "Sent" or "Captured" or "Sending" or "Unknown";
-    public static bool MembershipLocked(Workspace w, Campaign campaign) => campaign.ReleasedAt is not null || campaign.State is "Released" or "Archived" ||
-        w.Drafts.Any(d => d.CampaignId == campaign.Id && (d.State == "Queued" || Protected(d))) ||
-        w.Deliveries.Any(delivery => delivery.State is not "Cancelled" && w.Drafts.Any(d => d.Id == delivery.DraftId && d.CampaignId == campaign.Id));
-    public static void Invalidate(Workspace w, Draft d)
+    public static string Id() => Guid.NewGuid().ToString("N");
+    public static long Now => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+    public static int Number(JsonElement input, string name, int min, int max, int fallback)
     {
-        foreach (var delivery in w.Deliveries.Where(x => x.DraftId == d.Id && x.State == "Queued")) { delivery.State = "Cancelled"; delivery.Detail = "Approval or context changed."; }
-        if (d.State is "Sent" or "Captured" or "Sending" or "Unknown" or "Cancelled") return;
-        d.State = "Draft"; d.ApprovedHash = null; d.ApprovedAt = null; d.ApprovedBy = null;
+        if (!input.TryGetProperty(name, out var value)) return fallback;
+        if (value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var n) && n >= min && n <= max) return n;
+        throw new DomainError($"{name} must be between {min} and {max}.");
     }
-    public static void Audit(Workspace w, string actor, string action, string id) => w.Audit.Add(new(DateTimeOffset.UtcNow, actor, action, id));
-    public static string Expand(string template, Contact contact)
-    {
-        var result = template.Replace("{{name}}", contact.Name).Replace("{{language}}", contact.Language).Replace("{{region}}", contact.Region);
-        if (result.Contains("{{") || result.Contains("}}")) throw new DomainError("Unknown template variable. Supported: {{name}}, {{language}}, {{region}}.");
-        return result;
-    }
+}
+public sealed class DomainError(string message, int status = 400) : Exception(message)
+{
+    public int Status { get; } = status;
 }
