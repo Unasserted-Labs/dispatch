@@ -105,6 +105,24 @@ try {
     if(name==='Agent') await page.getByRole('button',{name:'Save instructions'}).waitFor();
     if(await page.getByRole('button',{name:'Dismiss'}).isVisible()) await click('Dismiss');
     await shot(name.toLowerCase());
+    if(name==='Agent'){
+      await click('Connect scripted AI');
+      await click('Preview thread');
+      await dialog().getByRole('button',{name:/Workshop location/}).click();
+      await click('Run preview',dialog());
+      await dialog().getByText(/Thanks for reaching out/).waitFor();
+      await click('Close dialog',dialog());
+      await page.getByLabel('Run on incoming mail').check();
+      await page.getByLabel('Automatic replies').check();
+      await page.getByLabel('Enable automation').check();
+      await click('Save automation');
+      await page.getByText('Agent is running').waitFor();
+      await call('capture_inbound',{from:'james@example.org',subject:'Friday hours',body:'When are you open?'});
+      await until(async()=> (await call('list_tasks'))[0]?.status==='Captured','Worker did not capture a reply');
+      await click('Refresh mailbox');
+      await page.locator('article').getByText('Captured',{exact:true}).waitFor();
+      await shot('runner');
+    }
     if(name==='Settings'){
       await click('Connect MCP client');
       await dialog().getByLabel('Client name').fill('Local test client');
@@ -119,8 +137,8 @@ try {
     }
   }
   await page.getByLabel('Filter activity').fill('Captured');
-  await page.locator('article').getByText('Captured',{exact:true}).waitFor();
-  await click('Open thread');
+  await page.locator('article').getByText('Captured',{exact:true}).first().waitFor();
+  await page.getByRole('button',{name:'Open thread'}).last().click();
   await page.getByRole('heading',{name:'Shipping question'}).waitFor();
   await page.setViewportSize({width:390,height:844});
   await shot('mobile');

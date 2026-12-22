@@ -71,6 +71,7 @@ public sealed partial class Mailbox : IDisposable
                 }
                 else db = Create(Email(Required(input,"email")));
                 old.Dispose();
+                nextPoll=0;
                 Expire();
                 return Status();
             }
@@ -83,7 +84,13 @@ public sealed partial class Mailbox : IDisposable
                 "revoke_grant" => Revoke(input),
                 "get_agent_config" => Config,
                 "update_instructions" or "set_schedule" or "pause_agent" or "resume_agent" => ChangeConfig(op,input),
-                "assign_task" or "get_task" or "message_agent" or "cancel_task" or "list_tasks" => throw new DomainError("Agent disconnected or paused.",409),
+                "configure_ai" => ConfigureAI(input),
+                "configure_agent" => ConfigureAgent(input),
+                "preview_agent" => await Preview(input,ct),
+                "list_tasks" => Tasks(input),
+                "get_task" => TaskDetails(Required(input,"id")),
+                "assign_task" => Assign(input),
+                "cancel_task" or "message_agent" or "resolve_task" => EditTask(op,input),
                 "capture_inbound" => CaptureInbound(input),
                 "search_threads" => Search(input),
                 "get_thread" => Thread(input),
@@ -132,20 +139,25 @@ public sealed partial class Mailbox : IDisposable
         if (letter.MessageId.Length > 0 && db.Scalar("SELECT id FROM messages WHERE mid=$0 AND sender=$1 AND recipient=$2 AND direction=$3",letter.MessageId,letter.From,letter.To,outbound ? "sent":"inbox") is string match)
         {
             if (letter.Outbound && db.Run("UPDATE messages SET state='Accepted' WHERE id=$0 AND state='Unknown'",match) > 0)
+                {
+                db.Run("UPDATE jobs SET status='Accepted',result='Confirmed in Sent' WHERE draft=$0 AND status='Unknown'",match);
                 db.Log("mail","reconciliation","Confirmed in Sent",db.Scalar("SELECT thread FROM messages WHERE id=$0",match) as string);
+            }
             return null;
         }
         var thread = db.Scalar("""
             SELECT thread FROM messages WHERE ((native=$0 AND native<>'') OR (mid=$1 AND mid<>''))
             AND (sender=$2 OR recipient=$2) LIMIT 1
             """, letter.NativeThread, letter.InReplyTo, peer) as string ?? Id();
+        var messageId = Id();
         db.Run("""
             INSERT INTO messages VALUES($0,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,NULL,$13,'mail',NULL)
-            """, Id(),thread,letter.External,letter.MessageId,letter.NativeThread,letter.From,letter.To,letter.Subject,
+            """, messageId,thread,letter.External,letter.MessageId,letter.NativeThread,letter.From,letter.To,letter.Subject,
             letter.Body,letter.At,outbound ? "sent":"inbox",letter.Safe && !outbound,outbound ? "Sent":"Received",Now);
         if (letter.Bounce is {Length: >0} bounce) SetBlock(bounce,true);
         if (!outbound && System.Text.RegularExpressions.Regex.IsMatch(letter.Body, @"(?i)\b(unsubscribe|opt[ -]?out|stop (?:emailing|sending|contacting)|do not (?:email|contact)|remove me)\b|^\s*stop\s*$"))
             SetBlock(peer,true);
+        if (!letter.Historical && !outbound && letter.Safe && !Blocked(peer)) Trigger(thread,messageId,letter.External);
         db.Log("mail","import",letter.Historical ? "History" : "New message",thread);
         return thread;
     }
@@ -155,10 +167,10 @@ public sealed partial class Mailbox : IDisposable
         var filter = Text(input,"filter",32,"all");
         return db.Rows("""
             WITH matches AS (SELECT thread,max(at) AS latest FROM messages
-              WHERE ($0='all' OR direction=$0 OR ($0='attention' AND state IN ('Unknown','Failed','Decision')))
+              WHERE ($0='all' OR direction=$0 OR ($0='attention' AND (state IN ('Unknown','Failed') OR thread IN (SELECT thread FROM jobs WHERE status='Decision'))))
               AND instr(lower(sender||' '||recipient||' '||subject||' '||body),lower($1))>0 GROUP BY thread)
             SELECT m.thread,m.sender,m.recipient,m.subject,substr(m.body,1,150) AS preview,m.at,m.direction,m.state,
-             (SELECT count(*) FROM messages WHERE thread=m.thread AND state IN ('Draft','Unknown','Failed','Decision')) AS pending
+             (SELECT count(*) FROM messages WHERE thread=m.thread AND state IN ('Draft','Unknown','Failed','Decision'))  + (SELECT count(*) FROM jobs WHERE thread=m.thread AND status IN ('Queued','Running','Decision')) AS pending
             FROM messages m JOIN matches t ON t.thread=m.thread
             WHERE m.rowid=(SELECT rowid FROM messages WHERE thread=t.thread ORDER BY at DESC,rowid DESC LIMIT 1)
             ORDER BY m.at DESC,m.rowid DESC LIMIT 25 OFFSET $2

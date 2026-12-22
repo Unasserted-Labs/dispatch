@@ -34,11 +34,19 @@ public sealed class DispatchStore : IDisposable
             CREATE INDEX IF NOT EXISTS chronology ON messages(thread,at DESC);
             CREATE INDEX IF NOT EXISTS rfc ON messages(mid);
             CREATE INDEX IF NOT EXISTS nativeThreads ON messages(native);
+            CREATE TABLE IF NOT EXISTS jobs(
+                id TEXT PRIMARY KEY, thread TEXT, origin TEXT, requester TEXT, version INTEGER,
+                instruction TEXT, due INTEGER, at INTEGER, status TEXT, result TEXT, canSend INTEGER,
+                attempts INTEGER, anchor TEXT, mode INTEGER, eventKey TEXT UNIQUE, draft TEXT);
+            CREATE INDEX IF NOT EXISTS dueJobs ON jobs(status,due);
+            CREATE INDEX IF NOT EXISTS relatedJobs ON jobs(thread,status);
+            CREATE TABLE IF NOT EXISTS usage(at INTEGER);
             CREATE TABLE IF NOT EXISTS grants(id TEXT PRIMARY KEY,name TEXT,hash TEXT UNIQUE,scopes TEXT,live INTEGER,revoked INTEGER);
             CREATE TABLE IF NOT EXISTS blocked(email TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS contacts(email TEXT PRIMARY KEY,name TEXT,tags TEXT,notes TEXT);
             CREATE TABLE IF NOT EXISTS activity(id INTEGER PRIMARY KEY, at INTEGER, actor TEXT, action TEXT, detail TEXT, thread TEXT, task TEXT);
             """);
+        Run("UPDATE jobs SET status='Cancelled',result='Interrupted. Review the thread before assigning again.' WHERE status='Running'");
         if (address != null) Set("address", Email(address));
         Run("UPDATE messages SET state='Unknown' WHERE state='Submitting'");
         Address = Get("address", "");

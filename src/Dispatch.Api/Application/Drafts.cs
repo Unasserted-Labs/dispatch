@@ -76,7 +76,8 @@ public sealed partial class Mailbox
         {
             if (row["parent"] is not string source || (long?)Message(source)["safe"] != 1 ||
                 (caller != null && (string?)row["author"] != caller.Id) ||
-                (Live && (string)Message(source)["external"]! is string external && external.StartsWith("capture/")))
+                (Live && ((string)Message(source)["external"]!).StartsWith("capture/")) ||
+                db.Scalar("SELECT id FROM messages WHERE thread=$0 AND direction!='drafts' ORDER BY rowid DESC LIMIT 1",thread) as string != source)
                 throw new DomainError("Only a reply to a safe inbound message is allowed.",403);
         }
         var recipient = Email((string)row["recipient"]!);

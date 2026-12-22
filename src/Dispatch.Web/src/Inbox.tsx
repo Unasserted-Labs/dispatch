@@ -23,6 +23,7 @@ import {
   type Contact,
 } from "./shared";
 import { Modal } from "./Modal";
+import { ThreadTasks } from "./Tasks";
 import { ContactForm } from "./Contacts";
 
 type Compose = {
@@ -179,6 +180,7 @@ function Reader({
                 </>
               )}
             </button>
+            <ThreadTasks thread={thread} />
             {person?.blocked && <span className="warning">Blocked</span>}
           </div>
           {messages.map((m) => (

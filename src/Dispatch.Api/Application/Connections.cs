@@ -57,6 +57,7 @@ public sealed partial class Mailbox
         var live = Flag(input,"live");
         if (live && (Sender == "none" || Text(input,"confirm") != db.Address))
             throw new DomainError("Connect a sender and confirm this account address.",403);
+        if (live != Live) SaveConfig("delivery changed",Config with {AutoSend=false});
         db.Set("live",live);
         db.Log(actor,"delivery",live ? "Live delivery enabled":"Local capture enabled");
         return Status();
@@ -76,6 +77,7 @@ public sealed partial class Mailbox
     void Expire()
     {
         db.Run("DELETE FROM messages WHERE imported<$0 AND direction!='drafts'",Now - Days*86400000L);
+        db.Run("DELETE FROM jobs WHERE at<$0 AND status NOT IN ('Queued','Running')",Now - Days*86400000L);
         db.Run("DELETE FROM activity WHERE at<$0",Now - Days*86400000L);
     }
     object Purge()
@@ -84,6 +86,7 @@ public sealed partial class Mailbox
             db.Run("DELETE FROM messages WHERE direction!='drafts'");
             db.Set("live",false);
             db.Set("paused",true);
+            db.Run("DELETE FROM jobs");
             db.Log(actor,"retention","History removed. Delivery paused.");
         });
         return Status();

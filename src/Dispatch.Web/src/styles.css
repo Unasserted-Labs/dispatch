@@ -808,3 +808,12 @@ pre {
 .grant button {
   flex: none;
 }
+.preview {
+  padding: 18px;
+  background: var(--tint);
+  border-radius: 9px;
+}
+.event .event:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}

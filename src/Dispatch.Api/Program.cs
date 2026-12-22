@@ -35,6 +35,7 @@ var protection = builder.Services.AddDataProtection().SetApplicationName("Unasse
 if (OperatingSystem.IsWindows()) protection.ProtectKeysWithDpapi();
 builder.Services.AddSingleton(sp => new Mailbox(root,sp.GetRequiredService<IDataProtectionProvider>(),address));
 builder.Services.AddSingleton<LocalAccess>();
+builder.Services.AddHostedService<MailboxWorker>();
 builder.Services.AddCors(o => o.AddDefaultPolicy(p => p.WithOrigins(uiOrigin).AllowAnyHeader().AllowAnyMethod().AllowCredentials()));
 var app = builder.Build();
 _ = app.Services.GetRequiredService<Mailbox>();
