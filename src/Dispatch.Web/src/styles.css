@@ -1,42 +1,4 @@
-:root {
-  color-scheme: light;
-  --bg: #fff;
-  --rail: #f6f7f7;
-  --line: #e2e7e6;
-  --ink: #1a2425;
-  --muted: #5d696b;
-  --accent: #106e60;
-  --on: #fff;
-  --hover: #eef2f1;
-  --tint: #e8f5f0;
-  --warning: #a04220;
-  --shadow: 0 12px 40px #0a191d15;
-  font:
-    14px/1.45 -apple-system,
-    BlinkMacSystemFont,
-    "Segoe UI",
-    Arial,
-    sans-serif;
-  color: var(--ink);
-  background: var(--bg);
-  -webkit-font-smoothing: antialiased;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    --bg: #171b1d;
-    --rail: #111516;
-    --line: #30383b;
-    --ink: #e8ebec;
-    --muted: #a7b3b6;
-    --accent: #86d7c3;
-    --on: #12211d;
-    --hover: #262f32;
-    --tint: #1d3532;
-    --warning: #fbad88;
-    --shadow: 0 14px 40px #0005;
-  }
-}
+@import "./studio.css";
 * {
   box-sizing: border-box;
 }
@@ -834,3 +796,28 @@ button.chatgpt {
 button.chatgpt:hover:not(:disabled) {
   background: #333;
 }
+
+/* Studio typography and surfaces shared by all window sizes. */
+svg { stroke-width:1.65; }
+h1 { font-size:23px; letter-spacing:-.75px; }
+.content h2,.modal h2,.reader h2,.onboarding h2 {
+  font: 450 25px/1.2 var(--font-serif);
+  letter-spacing:-.03em;
+}
+.reader h2 {font-size:clamp(28px,3vw,42px)}
+nav button,button.account {color:var(--ink)}
+nav button[aria-current="page"],.thread[aria-current="true"],.thread[aria-current="true"]:hover {
+  background:var(--tint);box-shadow:none;
+}
+.thread > span:nth-child(2){font:450 23px/1.2 var(--font-serif);letter-spacing:-.025em}
+.thread .pending,.letter .pill {border:none;background:transparent;padding:0;color:var(--muted)}
+.thread .pending::before,.review-mark::before {
+  content:"";display:inline-block;vertical-align:middle;
+  width:7px;height:7px;border-radius:50%;background:var(--color-vermilion);margin-right:8px
+}
+button.primary:hover:not(:disabled){background:#393631}
+.letter .prose {font-size:16px;line-height:1.6}
+.letter b {font-weight:550;font-size:16px}
+.content {padding-top:36px}
+.content > .stack {gap:24px}
+.notice {box-shadow:var(--shadow)}
