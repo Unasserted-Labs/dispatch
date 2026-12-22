@@ -33,7 +33,13 @@ var uiOrigin = builder.Configuration["Dispatch:UiOrigin"] ?? address;
 if (!Uri.TryCreate(uiOrigin, UriKind.Absolute, out var ui) || ui.Host != "127.0.0.1" || ui.Scheme != "http" ||
     ui.UserInfo.Length > 0 || uiOrigin != ui.GetLeftPart(UriPartial.Authority))
     throw new InvalidOperationException("Use a loopback HTTP UI origin on 127.0.0.1.");
-builder.WebHost.UseUrls(address).ConfigureKestrel(o => o.Limits.MaxRequestBodySize = 1024 * 1024);
+var remote = RemoteOwner.Read(builder.Configuration,port);
+if(remote!=null) noBrowser=true;
+builder.WebHost.ConfigureKestrel(o=>{
+    o.Limits.MaxRequestBodySize=1024*1024;
+    o.Listen(System.Net.IPAddress.Loopback,port);
+    if(remote!=null) o.ListenAnyIP(remote.Origin.Port,endpoint=>endpoint.UseHttps(remote.Certificate));
+});
 var basePath = builder.Configuration["Dispatch:DataDirectory"] ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Unasserted");
 var root = Path.GetFullPath(Path.Combine(basePath, "DispatchMailboxV1"));
 Directory.CreateDirectory(root);
@@ -65,14 +71,16 @@ app.Use(async (ctx, next) =>
         // Aspire can probe its generated endpoint using localhost. Only the public health check accepts that host.
         var localHealthProbe = ctx.Request.Host.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
             && (ctx.Request.Path == "/health" || ctx.Request.Path == "/alive") && (ctx.Request.Method is "GET" or "HEAD");
-        if (ctx.Request.Host.Host != "127.0.0.1" && !localHealthProbe) { ctx.Response.StatusCode = 400; return; }
+        if(remote!=null && ctx.Connection.LocalPort==remote.Origin.Port) remote.Validate(ctx);
+        else if (ctx.Connection.LocalPort!=port || !System.Net.IPAddress.IsLoopback(ctx.Connection.RemoteIpAddress!) ||
+            (ctx.Request.Host.Host != "127.0.0.1" && !localHealthProbe)) { ctx.Response.StatusCode = 400; return; }
         ctx.Response.Headers["X-Content-Type-Options"] = "nosniff";
         ctx.Response.Headers["Referrer-Policy"] = "no-referrer";
         ctx.Response.Headers["X-Frame-Options"] = "DENY";
         ctx.Response.Headers["Cache-Control"] = "no-store";
         ctx.Response.Headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'";
         var origin = ctx.Request.Headers.Origin.ToString();
-        if (origin.Length > 0 && origin != uiOrigin && origin != address) throw new DomainError("Origin not allowed.", 403);
+        if (origin.Length > 0 && (ctx.Request.IsHttps ? origin!=remote?.Origin.GetLeftPart(UriPartial.Authority) : origin != uiOrigin && origin != address)) throw new DomainError("Origin not allowed.", 403);
         if (ctx.Request.Path.StartsWithSegments("/agent") && origin.Length > 0) throw new DomainError("Agent connections are not browser sessions.", 403);
         if (ctx.Request.Method is not ("GET" or "HEAD" or "OPTIONS") && !ctx.Request.Path.StartsWithSegments("/agent") && ctx.Request.Headers["X-Dispatch-UI"] != "1") throw new DomainError("A same-origin UI request is required.", 403);
         await next();
@@ -92,12 +100,19 @@ app.MapGet("/health", () => new { status = "ok" });
 app.MapGet("/alive", () => Results.Ok());
 app.MapPost("/session", (JsonElement body, HttpContext ctx, LocalAccess access) =>
 {
+    if(ctx.Request.IsHttps) {remote!.Login(Rules.Required(body,"token",256),ctx.Response);return Results.Ok(new {paired=true});}
     access.Pair(Rules.Required(body, "token", 256), ctx.Response); if(owner.Bootstrap=="") File.Delete(launchFile); return Results.Ok(new { paired = true });
 });
 
+app.MapPost("/session/logout", (HttpContext ctx) => {
+    if(!ctx.Request.IsHttps || remote==null) return Results.NotFound();
+    remote.Logout(ctx);
+    return Results.Ok();
+});
 app.MapPost("/api/action", async (JsonElement body, HttpContext ctx, LocalAccess access, Mailbox mailbox, CancellationToken ct) =>
 {
-    access.Owner(ctx.Request);
+    if(ctx.Request.IsHttps) remote!.Authorize(ctx.Request,Rules.Required(body,"operation",80));
+    else access.Owner(ctx.Request);
     return Results.Json(await mailbox.Execute(body, null, ct, ctx.Response));
 });
 foreach (var route in new[] { "/auth/callback", "/auth/gmail" })

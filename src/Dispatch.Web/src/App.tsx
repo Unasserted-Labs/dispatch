@@ -17,7 +17,7 @@ import {
   Mail,
   User,
 } from "lucide-react";
-import { action, pairBrowser } from "./api";
+import { api, ApiError, action, pairBrowser } from "./api";
 import {
   Context,
   useClient,
@@ -194,14 +194,18 @@ export default function App() {
   const [notice, setNotice] = useState<{ text: string; error?: boolean }>();
   const inflight = useRef(false);
   const serial = useRef(0);
-  const report = useCallback(
-    (error: unknown) =>
-      setNotice({
-        text: error instanceof Error ? error.message : String(error),
-        error: true,
-      }),
-    [],
-  );
+  const report = useCallback((error: unknown) => {
+    if (
+      location.protocol === "https:" &&
+      error instanceof ApiError &&
+      error.status === 401
+    )
+      setStatus(undefined);
+    setNotice({
+      text: error instanceof Error ? error.message : String(error),
+      error: true,
+    });
+  }, []);
   const notify = (text: string) => setNotice({ text });
   function go(next: Route) {
     setNotice(undefined);
@@ -278,10 +282,39 @@ export default function App() {
       <div className="start">
         <img src="/favicon.svg" alt="Dispatch" />
         <h1>{notice?.text || "Opening Dispatch…"}</h1>
-        {notice && (
-          <p>
-            Open the private launch link shown by Dispatch to pair this browser.
-          </p>
+        {notice && location.protocol === "https:" ? (
+          <form
+            className="stack"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const token = new FormData(e.currentTarget).get("key");
+              e.currentTarget.reset();
+              try {
+                await api("/session", "POST", { token });
+                await refresh();
+              } catch (error) {
+                report(error);
+              }
+            }}
+          >
+            <label>
+              Owner key
+              <input
+                type="password"
+                name="key"
+                autoComplete="current-password"
+                required
+              />
+            </label>
+            <button className="primary">Sign in</button>
+          </form>
+        ) : (
+          notice && (
+            <p>
+              Open the private launch link shown by Dispatch to pair this
+              browser.
+            </p>
+          )
         )}
       </div>
     );

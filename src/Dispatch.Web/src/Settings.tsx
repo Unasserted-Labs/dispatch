@@ -1,3 +1,4 @@
+import { api as sessionApi } from "./api";
 import {
   AIConnection,
   useProviders,
@@ -466,7 +467,7 @@ function Retention() {
 }
 
 export function Settings() {
-  const { status, run } = useClient();
+  const { status, run, report } = useClient();
   const catalog = useProviders();
   const [adding, setAdding] = useState(false);
   return (
@@ -484,6 +485,21 @@ export function Settings() {
               Dismiss request
             </button>
           </section>
+        )}
+        {location.protocol === "https:" && (
+          <button
+            className="logout"
+            onClick={async () => {
+              try {
+                await sessionApi("/session/logout", "POST", {});
+                location.replace("/");
+              } catch (error) {
+                report(error);
+              }
+            }}
+          >
+            Sign out
+          </button>
         )}
         <Accounts adding={adding} setAdding={setAdding} />
         <Connections catalog={catalog} addMailbox={() => setAdding(true)} />

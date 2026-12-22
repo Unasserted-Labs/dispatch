@@ -1,0 +1,13 @@
+*
+!src
+!Directory.Build.props
+!global.json
+**/node_modules
+**/dist
+**/bin
+**/obj
+**/.env*
+**/data
+**/*.sqlite*
+**/*.pfx
+**/*.key
