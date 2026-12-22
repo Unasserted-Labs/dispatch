@@ -1,3 +1,10 @@
+import {
+  AIConnection,
+  useProviders,
+  Gmail,
+  type Catalog,
+  type Adapter,
+} from "./Providers";
 import { Grants } from "./Grants";
 import { useState } from "react";
 import { Plus, RefreshCw, SlidersHorizontal } from "lucide-react";
@@ -92,37 +99,34 @@ function Accounts({
   );
 }
 
-function ServerFields({ kind }: { kind: "imap" | "smtp" }) {
+function ServerFields({ adapter }: { adapter: Adapter }) {
   const { status } = useClient();
+  const read = adapter.kind === "reader";
+  const key = adapter.kind;
   return (
     <fieldset className="stack">
-      <legend>{kind.toUpperCase()} · TLS</legend>
+      <legend>{adapter.label} · TLS</legend>
       <div className="line">
         <label>
           Host
-          <input
-            name={kind + "Host"}
-            required
-            maxLength={255}
-            placeholder={kind + ".example.com"}
-          />
+          <input name={key + "Host"} required maxLength={255} />
         </label>
         <label>
           Port
           <input
-            name={kind + "Port"}
+            name={key + "Port"}
             type="number"
             required
             min={1}
             max={65535}
-            defaultValue={kind === "imap" ? 993 : 465}
+            defaultValue={read ? 993 : 465}
           />
         </label>
       </div>
       <label>
         Username
         <input
-          name={kind + "User"}
+          name={key + "User"}
           autoComplete="off"
           required
           maxLength={255}
@@ -132,14 +136,14 @@ function ServerFields({ kind }: { kind: "imap" | "smtp" }) {
       <label>
         Password or app password
         <input
-          name={kind + "Password"}
+          name={key + "Password"}
           type="password"
           required
           autoComplete="new-password"
           maxLength={4096}
         />
       </label>
-      {kind === "imap" && (
+      {read && (
         <label>
           Sent folder · clear for Inbox only
           <input name="sentFolder" maxLength={200} defaultValue="Sent" />
@@ -149,10 +153,23 @@ function ServerFields({ kind }: { kind: "imap" | "smtp" }) {
   );
 }
 
-function Configure({ close }: DialogProps) {
+function Configure({
+  close,
+  providers,
+}: DialogProps & { providers: Adapter[] }) {
   const { status, run, busy } = useClient();
   const [reader, setReader] = useState(status.reader);
   const [sender, setSender] = useState(status.sender);
+  const options = providers.filter(
+    (p) => p.setup === "server" || p.setup === "local",
+  );
+  const selected = options.filter(
+    (p) =>
+      p.setup === "server" &&
+      ((p.kind === "reader" && p.id === reader) ||
+        (p.kind === "sender" && p.id === sender)),
+  );
+  const duplicate = selected.length === 2 && reader === sender;
   return (
     <Modal title="Mail connections" subtitle={status.email} onClose={close}>
       <form
@@ -166,16 +183,15 @@ function Configure({ close }: DialogProps) {
             port: Number(data.get(key + "Port")),
             username: data.get(key + "User"),
             password: data.get(key + "Password"),
+            sentFolder: key === "reader" ? data.get("sentFolder") : undefined,
           });
-          const imap =
-            reader === "imap"
-              ? { ...server("imap"), sentFolder: data.get("sentFolder") }
-              : undefined;
-          const smtp = sender === "smtp" ? server("smtp") : undefined;
+          const credentials = Object.fromEntries(
+            selected.map((p) => [p.id, server(duplicate ? "reader" : p.kind)]),
+          );
           if (
             await run(
               "configure_mail",
-              { reader, sender, imap, smtp },
+              { reader, sender, ...credentials },
               "Connections saved. Local capture enabled.",
             )
           )
@@ -196,19 +212,34 @@ function Configure({ close }: DialogProps) {
               onChange={(e) => setReader(e.target.value)}
             >
               <option value="none">Off</option>
-              <option value="imap">IMAP</option>
+              {options
+                .filter((p) => p.kind === "reader")
+                .map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label}
+                  </option>
+                ))}
             </select>
           </label>
           <label>
             Send mail
             <select value={sender} onChange={(e) => setSender(e.target.value)}>
               <option value="none">Off</option>
-              <option value="smtp">SMTP</option>
+              {options
+                .filter((p) => p.kind === "sender")
+                .map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label}
+                  </option>
+                ))}
             </select>
           </label>
         </div>
-        {reader === "imap" && <ServerFields kind="imap" />}
-        {sender === "smtp" && <ServerFields kind="smtp" />}
+        {selected
+          .filter((p) => !duplicate || p.kind === "reader")
+          .map((p) => (
+            <ServerFields key={p.kind + p.id} adapter={p} />
+          ))}
         <button className="primary" disabled={busy}>
           Save connections
         </button>
@@ -217,7 +248,13 @@ function Configure({ close }: DialogProps) {
   );
 }
 
-function Connections({ addMailbox }: { addMailbox: () => void }) {
+function Connections({
+  addMailbox,
+  catalog,
+}: {
+  addMailbox: () => void;
+  catalog?: Catalog;
+}) {
   const { status, run, busy, notify } = useClient();
   const [editing, setEditing] = useState(false);
   const local = status.email === "local@example.invalid";
@@ -251,10 +288,17 @@ function Connections({ addMailbox }: { addMailbox: () => void }) {
         </p>
       )}
       <div className="line">
-        <button onClick={() => (local ? addMailbox() : setEditing(true))}>
-          <SlidersHorizontal />
-          {connected ? "Edit connections" : "Connect mail"}
-        </button>
+        {catalog && !catalog.gmail.connected && (
+          <button onClick={() => (local ? addMailbox() : setEditing(true))}>
+            <SlidersHorizontal />
+            {connected ? "Edit connections" : "Connect mail"}
+          </button>
+        )}
+        {!local &&
+          catalog &&
+          catalog.providers.some((p) => p.setup === "gmail") && (
+            <Gmail gmail={catalog.gmail} />
+          )}
         {connected && (
           <button
             disabled={busy}
@@ -272,7 +316,12 @@ function Connections({ addMailbox }: { addMailbox: () => void }) {
           </button>
         )}
       </div>
-      {editing && <Configure close={() => setEditing(false)} />}
+      {editing && catalog && (
+        <Configure
+          providers={catalog.providers}
+          close={() => setEditing(false)}
+        />
+      )}
     </section>
   );
 }
@@ -417,12 +466,14 @@ function Retention() {
 }
 
 export function Settings() {
+  const catalog = useProviders();
   const [adding, setAdding] = useState(false);
   return (
     <div className="scroll">
       <div className="content">
         <Accounts adding={adding} setAdding={setAdding} />
-        <Connections addMailbox={() => setAdding(true)} />
+        <Connections catalog={catalog} addMailbox={() => setAdding(true)} />
+        <AIConnection catalog={catalog} />
         <Delivery />
         <Grants />
         <Retention />

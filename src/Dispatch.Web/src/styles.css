@@ -817,3 +817,14 @@ pre {
   border-bottom: none;
   padding-bottom: 0;
 }
+button.chatgpt {
+  color: #fff;
+  background: #111;
+  border: 1px solid #555;
+  border-radius: 24px;
+  padding: 9px 16px;
+  font-weight: 500;
+}
+button.chatgpt:hover:not(:disabled) {
+  background: #333;
+}

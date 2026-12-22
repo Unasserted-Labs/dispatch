@@ -19,10 +19,12 @@ public sealed partial class Mailbox : IDisposable
     readonly SemaphoreSlim gate = new(1,1);
     DispatchStore db;
     string Pointer => Path.Combine(root,"active");
-    public Mailbox(string root, IDataProtectionProvider protection,string address)
+    public Mailbox(string root, IDataProtectionProvider protection,string address,Action<ProviderCatalog>? register=null)
     {
         this.root = root;
         this.address = address;
+        providers.RegisterBuiltins(()=>Gmail);
+        register?.Invoke(providers);
         this.protection = protection;
         lease = new(Path.Combine(root, "lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         db = File.Exists(Pointer) ? new(root, File.ReadAllText(Pointer)) : Create("local@example.invalid");
@@ -41,9 +43,9 @@ public sealed partial class Mailbox : IDisposable
         File.WriteAllText(Pointer + ".new", fresh.MailboxId);
         File.Move(Pointer + ".new", Pointer, true);
     }
-    public void Dispose() { db.Dispose(); lease.Dispose(); gate.Dispose(); }
+    public void Dispose() { db.Dispose(); http.Dispose(); lease.Dispose(); gate.Dispose(); }
 
-    public async Task<object> Execute(JsonElement request, string? bearer, CancellationToken ct)
+    public async Task<object> Execute(JsonElement request, string? bearer, CancellationToken ct,HttpResponse? response=null)
     {
         var op = Required(request,"operation",80);
         var input = request.TryGetProperty("input", out var args) ? args : JsonSerializer.SerializeToElement(new {});
@@ -71,6 +73,7 @@ public sealed partial class Mailbox : IDisposable
                 }
                 else db = Create(Email(Required(input,"email")));
                 old.Dispose();
+                chat=null; gmail=null;
                 nextPoll=0;
                 Expire();
                 return Status();
@@ -84,6 +87,13 @@ public sealed partial class Mailbox : IDisposable
                 "revoke_grant" => Revoke(input),
                 "get_agent_config" => Config,
                 "update_instructions" or "set_schedule" or "pause_agent" or "resume_agent" => ChangeConfig(op,input),
+                "get_providers" => ProviderStatus(),
+                "gmail_start" => BeginGmail(response!,input),
+                "gmail_disconnect" => ConfigureMail(JsonSerializer.SerializeToElement(new { reader="none",sender="none" })),
+                "chatgpt_start" => Chat.Begin(response!,Flag(input,"switchAccount")),
+                "chatgpt_disconnect" => await DisconnectChat(ct),
+                "chatgpt_models" => await Chat.Models(ct),
+                "test_ai" => await TestAI(ct),
                 "configure_ai" => ConfigureAI(input),
                 "configure_agent" => ConfigureAgent(input),
                 "preview_agent" => await Preview(input,ct),

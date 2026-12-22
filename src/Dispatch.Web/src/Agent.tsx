@@ -1,3 +1,4 @@
+import { AIConnection, useProviders } from "./Providers";
 import { TaskActions, Tasks } from "./Tasks";
 import { Pause, Play } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -87,53 +88,13 @@ function Runner({ config }: { config: AgentConfig }) {
   );
 }
 
-function Connection({ config }: { config: AgentConfig }) {
-  const { run, busy } = useClient();
-  const off = config.ai === "off";
-  return (
-    <section className="event stack">
-      <div className="line">
-        <h2>AI connection</h2>
-        <span className="pill">
-          {off ? "Disconnected" : config.model || config.ai}
-        </span>
-      </div>
-      <p>
-        Scripted AI uses preset replies on this device. Use it to test
-        automation with local capture or drafts.
-      </p>
-      <div className="line">
-        {off ? (
-          <button
-            className="primary"
-            disabled={busy}
-            onClick={() =>
-              run("configure_ai", { ai: "scripted" }, "Scripted AI connected")
-            }
-          >
-            Connect scripted AI
-          </button>
-        ) : (
-          <button
-            disabled={busy}
-            onClick={() =>
-              run("configure_ai", { ai: "off" }, "Agent disconnected")
-            }
-          >
-            Disconnect AI
-          </button>
-        )}
-      </div>
-    </section>
-  );
-}
-
 function Automation({ config }: { config: AgentConfig }) {
   const { run, busy, status } = useClient();
   const [enabled, setEnabled] = useState(config.enabled);
   const [autoSend, setAutoSend] = useState(config.autoSend);
   const connected = config.ai !== "off";
-  const restricted = status.live && config.ai === "scripted";
+  const restricted =
+    status.live && (config.ai === "scripted" || status.reader === "none");
   return (
     <form
       className="event stack"
@@ -185,7 +146,7 @@ function Automation({ config }: { config: AgentConfig }) {
       </label>
       <p className={autoSend && status.live ? "warning" : ""}>
         {restricted
-          ? "Scripted AI cannot send live replies."
+          ? "Live replies require a mail reader and a non-scripted AI connection."
           : autoSend
             ? "Only the original sender can receive a reply on the same thread. No added recipients or attachments."
             : "Drafts stay local for review. The agent cannot send."}
@@ -396,6 +357,7 @@ function Schedule({ config, onSave }: EditorProps) {
 }
 
 export function Agent() {
+  const catalog = useProviders();
   const {
     status: { mailboxId },
     revision,
@@ -420,7 +382,7 @@ export function Agent() {
     <div className="scroll">
       <div className="content">
         <Runner config={config} />
-        <Connection config={config} />
+        <AIConnection catalog={catalog} />
         <Instructions config={config} onSave={setConfig} />
         <Automation
           key={JSON.stringify([

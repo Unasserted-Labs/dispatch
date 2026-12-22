@@ -13,9 +13,10 @@ public interface IAIProvider
     Task<Proposal> Propose(AgentInput input, CancellationToken ct);
 }
 
-public sealed class ProviderFailure(string message, bool retryable = false) : Exception(message)
+public sealed class ProviderFailure(string message, bool retryable = false, bool pause = false) : Exception(message)
 {
     public bool Retryable { get; } = retryable;
+    public bool Pause { get; } = pause;
 }
 
 public static class Risk

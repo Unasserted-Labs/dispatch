@@ -17,45 +17,51 @@ public sealed partial class Mailbox
     void Secret<T>(string key,T value) => db.Set(key,Vault(key).Protect(JsonSerializer.Serialize(value)));
     T Load<T>(string key) => JsonSerializer.Deserialize<T>(Vault(key).Unprotect(db.Get(key,"")))!;
 
-    IMailReader GetReader() => Reader switch {
-        "imap" => new ImapReader(Load<MailServer>("imap"),db.Address),
-        _ => throw new DomainError("Reading is unavailable. Connect a reader.",409)
-    };
-    IMailSender GetSender() => Sender switch {
-        "smtp" => new SmtpSender(Load<MailServer>("smtp"),db.Address),
-        _ => throw new DomainError("Sending is unavailable. Connect a sender.",409)
-    };
+    MailConnection Connection(string kind,string provider) => new(db.Address,
+        providers.Get(kind,provider).Setup=="server" ? Load<MailServer>("server-"+kind) : null);
+    IMailReader GetReader() => providers.Readers[providers.Get("reader",Reader).Id](Connection("reader",Reader));
+    IMailSender GetSender() => providers.Senders[providers.Get("sender",Sender).Id](Connection("sender",Sender));
+    void ClearMailSettings() =>
+        db.Run("DELETE FROM settings WHERE key IN ('server-reader','server-sender','checkpoint','lastSync','sentVisible')");
+    void ApplyMail(string reader,string sender)
+    {
+        db.Run("UPDATE grants SET revoked=1");
+        SaveConfig("mail changed",Config with { Enabled=false,AutoSend=false });
+        db.Set("reader",reader);
+        db.Set("sender",sender);
+        db.Set("sync","Not synced");
+        db.Set("live",false);
+        nextPoll=Now+60000;
+        db.Log(actor,"mail","Connections changed. Local capture enabled.");
+    }
     object ConfigureMail(JsonElement input)
     {
         var reader = Required(input,"reader");
         if (db.Address == "local@example.invalid") throw new DomainError("Create a mailbox with your email address first.");
         var sender = Required(input,"sender");
-        if (reader is not ("none" or "imap") || sender is not ("none" or "smtp"))
-            throw new DomainError("Unsupported mail provider.");
         db.Atomic(() => {
-            db.Run("DELETE FROM settings WHERE key IN ('imap','smtp','checkpoint','lastSync','sentVisible')");
-            foreach (var key in new[]{reader,sender}.Where(k => k != "none"))
+            ClearMailSettings();
+            foreach (var (kind,key) in new[]{("reader",reader),("sender",sender)})
             {
+                if (key=="none") continue;
+                var spec=providers.Get(kind,key);
+                if (spec.Setup=="local") continue;
+                if (spec.Setup!="server") throw new DomainError("Use the dedicated provider setup.",409);
                 if (!input.TryGetProperty(key,out var raw)) throw new DomainError($"Configure {key} first.");
-                var server = new MailServer(Required(raw,"host",255), Number(raw,"port",1,65535, key == "imap" ? 993 : 465),
+                var server = new MailServer(Required(raw,"host",255), Number(raw,"port",1,65535, kind == "reader" ? 993 : 465),
                     Required(raw,"username",255),Required(raw,"password",4096),Text(raw,"sentFolder",200,"Sent"));
                 server.Check();
-                Secret(key,server);
+                Secret("server-"+kind,server);
             }
-            db.Run("UPDATE grants SET revoked=1");
-            SaveConfig("mail changed",Config with { Enabled=false,AutoSend=false });
-            db.Set("reader",reader);
-            db.Set("sender",sender);
-            db.Set("sync","Not synced");
-            db.Set("live",false);
-            db.Log(actor,"mail","Connections changed. Local capture enabled.");
+            if (Reader=="gmail" || gmail!=null) Gmail.Disconnect();
+            ApplyMail(reader,sender);
         });
         return Status();
     }
     object Delivery(JsonElement input)
     {
         var live = Flag(input,"live");
-        if (live && (Sender == "none" || Text(input,"confirm") != db.Address))
+        if (live && (Sender == "none" || (Sender == "gmail" && !Gmail.CanSend) || Text(input,"confirm") != db.Address))
             throw new DomainError("Connect a sender and confirm this account address.",403);
         if (live != Live) SaveConfig("delivery changed",Config with {AutoSend=false});
         db.Set("live",live);

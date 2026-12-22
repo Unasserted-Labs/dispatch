@@ -62,6 +62,7 @@ app.Use(async (ctx, next) => {
         if (ctx.Request.Method is not ("GET" or "HEAD" or "OPTIONS") && !ctx.Request.Path.StartsWithSegments("/agent") && ctx.Request.Headers["X-Dispatch-UI"] != "1") throw new DomainError("A same-origin UI request is required.", 403);
         await next();
     }
+    catch (Dispatch.Agents.ProviderFailure error) { ctx.Response.StatusCode=502; await ctx.Response.WriteAsJsonAsync(new {error=error.Message}); }
     catch (DomainError error) { ctx.Response.StatusCode = error.Status; await ctx.Response.WriteAsJsonAsync(new { error = error.Message }); }
     catch (BadHttpRequestException error) { ctx.Response.StatusCode = error.StatusCode; await ctx.Response.WriteAsJsonAsync(new {error = "Invalid request."}); }
     catch (JsonException) { ctx.Response.StatusCode = 400; await ctx.Response.WriteAsJsonAsync(new { error = "Invalid JSON request." }); }
@@ -79,8 +80,15 @@ app.MapPost("/session", (JsonElement body, HttpContext ctx, LocalAccess access) 
 
 app.MapPost("/api/action", async (JsonElement body, HttpContext ctx, LocalAccess access, Mailbox mailbox, CancellationToken ct) => {
     access.Owner(ctx.Request);
-    return Results.Json(await mailbox.Execute(body,null,ct));
+    return Results.Json(await mailbox.Execute(body,null,ct,ctx.Response));
 });
+foreach (var route in new[] { "/auth/callback", "/auth/gmail" })
+{
+    app.MapGet(route, async (HttpContext ctx,Mailbox mailbox,CancellationToken ct) => {
+        await mailbox.CompleteOAuth(ctx.Request,route=="/auth/gmail",ct);
+        return Results.Redirect(uiOrigin);
+    });
+}
 app.MapPost("/agent/action", async (JsonElement body,HttpContext ctx,Mailbox mailbox,CancellationToken ct) =>
     Results.Json(await mailbox.Execute(body,ctx.Request.Headers.Authorization.ToString(),ct)));
 // The standalone executable embeds the same React app. Development uses Vite; no second backend exists.

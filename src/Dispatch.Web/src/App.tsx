@@ -1,3 +1,4 @@
+import { returningPage } from "./Providers";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Activity as ActivityIcon,
@@ -227,7 +228,8 @@ export default function App() {
   }, [notice]);
   const id = status?.mailboxId;
   useEffect(() => {
-    setRoute({ page: "Inbox" });
+    if (!id) return;
+    setRoute({ page: returningPage() });
     setFind(false);
   }, [id]);
   async function run<T>(
@@ -320,7 +322,7 @@ export default function App() {
             >
               <Search />
               <span>Search</span>
-              <kbd>⌘ K</kbd>
+              <kbd>{navigator.platform.includes("Mac") ? "⌘ K" : "Ctrl K"}</kbd>
             </button>
             <span className="mobile-account">{status.email}</span>
             <span className={"indicator " + (status.live ? "warning" : "")}>

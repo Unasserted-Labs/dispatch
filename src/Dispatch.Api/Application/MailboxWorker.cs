@@ -22,11 +22,6 @@ public sealed class MailboxWorker(Mailbox mailbox,ILogger<MailboxWorker> log) : 
 public sealed partial class Mailbox
 {
     long nextPoll, nextCleanup;
-    Task<IAIProvider> Model(CancellationToken ct) => Config.Ai switch {
-        "scripted" => Task.FromResult<IAIProvider>(new Scripted()),
-        _ => throw new DomainError("Connect an AI provider first.",409)
-    };
-
     AgentInput ContextFor(string message,string instruction)
     {
         var row = Message(message);
@@ -88,7 +83,11 @@ public sealed partial class Mailbox
                 if (error is ProviderFailure {Retryable:true} && (long)Job(id)["attempts"]! < 3)
                     Hold(id,"Provider unavailable",30000);
                 else
-                    Finish(id,"Failed",error is ProviderFailure p ? p.Message : "Work interrupted. Review this conversation.");
+                {
+                    Finish(id,"Failed",error is ProviderFailure p ? p.Message : error is DomainError d ? d.Message : "Work interrupted. Review this conversation.");
+                    if (error is ProviderFailure { Pause:true } || (Config.Ai=="chatgpt" && error is DomainError {Status:401 or 403}))
+                        SaveConfig("pause_agent",Config with { Paused=true });
+                }
             }
         }
         finally { actor="owner"; gate.Release(); }

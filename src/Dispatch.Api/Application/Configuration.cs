@@ -10,12 +10,6 @@ public sealed partial class Mailbox
         bool OnInbound=false,bool AutoSend=false,string Ai="off",string PolicyOwner="owner",string ScheduleOwner="owner", int HourlyLimit=12,string Model="");
     AgentConfig Config => db.Get("agent",new AgentConfig());
     bool Running => Config is { Enabled:true, Paused:false, Ai:not "off" } && !Paused;
-    object ConfigureAI(JsonElement input)
-    {
-        var ai = Required(input,"ai");
-        if (ai is not ("scripted" or "off")) throw new DomainError("Unsupported AI connection.");
-        return SaveConfig("configure_ai",Config with { Ai=ai,Enabled=false,AutoSend=false,Model="" });
-    }
     object ConfigureAgent(JsonElement input)
     {
         var config = Config;
