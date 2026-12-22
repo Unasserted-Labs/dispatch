@@ -10,18 +10,24 @@ from time import sleep
 from bench_apps import health, released, tree, wait_for, window, x11
 from tray_driver import TrayDriver
 
-def app_children(host):
-    # A display can start an accessibility bus or other desktop helpers. Inspect
-    # executable names only, never arguments, and require all renderers to exit.
+
+def app_children(host, describe=False):
+    # GTK image loaders can use bubblewrap even when no WebView exists.
+    # Match actual WebKit processes and the specific renderer role. Never
+    # print arguments. Resource benchmarks still include all helpers.
     children = []
     for pid, _ in tree(host.pid):
         if pid == host.pid:
             continue
         try:
             name = Path(f"/proc/{pid}/comm").read_text().strip()
-        except FileNotFoundError:
+            renderer = name.startswith("Dispatch") and b"--window" in Path(
+                f"/proc/{pid}/cmdline").read_bytes().split(bytes(1))
+        except (FileNotFoundError, ProcessLookupError):
             continue
-        if name.startswith(("Dispatch", "WebKit", "bwrap")):
+        if describe:
+            print("Child process", name, "window role", renderer, flush=True)
+        if renderer or name.startswith("WebKit"):
             children.append(name)
     return children
 
@@ -43,11 +49,11 @@ with tempfile.TemporaryDirectory() as profile:
         wait_for(lambda: health(port), 60, "startup", host)
         tray.wait_for_icon()
         sleep(1)
-        assert not app_children(host), "Unexpected renderer at startup"
+        assert not app_children(host, describe=True), "Unexpected renderer at startup"
         assert not window("dispatch") and not window("dispatch", True), "Visible background window"
         tray.review()
         review = wait_for(lambda: window("dispatch", True), 20, "focused review", host)
-        assert app_children(host), "Expected a separate renderer"
+        assert "Dispatch" in app_children(host, describe=True), "Expected a separate renderer"
         sleep(4)
         x11("xdotool", "windowactivate", "--sync", review[0], "mousemove",
             "--window", review[0], str(review[1] - 35), "28", "click", "1")

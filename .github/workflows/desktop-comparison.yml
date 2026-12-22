@@ -34,6 +34,7 @@ jobs:
           ref: 9e7a718cd01ab4faba75ea8702a9f402abcc3b4d
           path: artifacts/baseline
       - name: Package Photino.NET 4.0.16 and FRAME
+        id: package
         run: |
           bash artifacts/baseline/scripts/publish-standalone.sh linux-x64
           bash scripts/publish-standalone.sh linux-x64
@@ -42,6 +43,7 @@ jobs:
           export PYTHONPATH="$(echo .frame/*/benchmarks)"
           dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1100x24" bash -c 'openbox & sleep 1; /usr/bin/python3 tests/tray-lifetime.py artifacts/linux-x64/Dispatch'
       - name: Measure both builds in fresh displays on the same machine
+        if: "!cancelled() && steps.package.outcome == 'success'"
         shell: bash
         run: |
           for LABEL in original frame; do
