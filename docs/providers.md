@@ -46,7 +46,7 @@ Each run allows one proposal. The app checks the hourly request limit and routes
 
 ## Storage and testing
 
-Each mailbox has a SQLite file under `DispatchMailboxV1`. ASP.NET Core Data Protection protects saved credentials with mailbox-specific purposes. Windows uses DPAPI for key protection. On Linux, restrict access to the data directory and key files. Message bodies, local drafts, contacts and instructions are readable in the database. Protect backups accordingly. Keep credentials, OAuth files, launch links and MCP tokens out of instructions, screenshots and source control.
+Mailboxes share `DispatchMailboxV1/dispatch.sqlite` by default. PostgreSQL is optional. ASP.NET Core Data Protection protects saved credentials with mailbox-specific purposes. Windows uses DPAPI for key protection. On Linux, restrict access to the data directory and key files. Message bodies, local drafts, contacts and instructions are readable in the database. Protect backups accordingly. Keep credentials, OAuth files, launch links and MCP tokens out of instructions, screenshots and source control.
 
 **Settings → Local history** controls retention from 1 to 365 days, with a default of 30. **Clear cached mail** removes cached messages and tasks and pauses delivery. Drafts and contacts remain. Disconnect the reader to stop further imports. Clearing this cache cannot delete copies previously shared with clients or providers.
 
@@ -62,15 +62,15 @@ Automated checks use local mail servers and simulated provider responses. Live G
 
 ## Contribute an adapter
 
-Adapters are compiled into Dispatch. Start with [the registration catalog](../src/Dispatch.Api/Application/ProviderCatalog.cs) and [the contract fixtures](../tests/Dispatch.Contracts/Program.cs).
+Adapters are compiled into Dispatch. Start with [the registration catalog](../src/Dispatch.Application/ProviderCatalog.cs) and [the contract fixtures](../tests/Dispatch.Contracts/Program.cs).
 
 | Capability | Implementation contract | Registration |
 | --- | --- | --- |
-| Read | [IMailReader](../src/Dispatch.Api/Mail/Contracts.cs) identifies the account, polls bounded pages and fetches by stable external ID. Mark historical imports, incomplete pages and Sent visibility accurately. | `Reader` |
-| Send | [IMailSender](../src/Dispatch.Api/Mail/Contracts.cs) validates identity and submits one immutable envelope. Report definite failure or an uncertain outcome accurately. Never replay an ambiguous submission. | `Sender` |
-| Inference | [IAIProvider](../src/Dispatch.Api/Agents/Contracts.cs) accepts bounded context and cancellation. Return a proposal or a redacted `ProviderFailure`. Set `SupportsActions` to false for text-only output. | `AI` |
+| Read | [IMailReader](../src/Dispatch.Infrastructure/Contracts.cs) identifies the account, polls bounded pages and fetches by stable external ID. Mark historical imports, incomplete pages and Sent visibility accurately. | `Reader` |
+| Send | [IMailSender](../src/Dispatch.Infrastructure/Contracts.cs) validates identity and submits one immutable envelope. Report definite failure or an uncertain outcome accurately. Never replay an ambiguous submission. | `Sender` |
+| Inference | [IAIProvider](../src/Dispatch.Agents/Contracts.cs) accepts bounded context and cancellation. Return a proposal or a redacted `ProviderFailure`. Set `SupportsActions` to false for text-only output. | `AI` |
 
-1. Add an adapter under `src/Dispatch.Api/Mail` or `Agents`. Keep authorization, scheduling, recipient selection and execution in Dispatch.
+1. Add an adapter under `src/Dispatch.Infrastructure` or `src/Dispatch.Agents`. Keep authorization, scheduling, recipient selection and execution in Dispatch.
 2. In `RegisterBuiltins`, register only the supported roles. Supply a stable ID, label, setup type and factory. Use `server` for standard mail credentials, `key` for an API model or `local` for an offline adapter. Existing setup types populate the shared controls. A new OAuth flow needs its own owner-only consent and callback handling.
 3. Document required permissions, data transfers and revocation. Add tests under `tests/Dispatch.Contracts` and call them from `Program.cs`. Exercise credentials, cancellation, unsupported roles, response limits and failure recovery. For mail, cover replay and uncertain submission. For AI, verify invalid actions cannot execute.
 4. Run from the repository root with .NET 10.

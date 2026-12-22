@@ -1,4 +1,4 @@
-param([ValidateSet('win-x64', 'linux-x64')][string]$Runtime = 'win-x64')
+param([ValidateSet('win-x64', 'linux-x64', 'osx-arm64', 'osx-x64')][string]$Runtime = 'win-x64')
 $ErrorActionPreference = 'Stop'
 $repoDir = Split-Path -Parent $PSScriptRoot
 Push-Location $repoDir

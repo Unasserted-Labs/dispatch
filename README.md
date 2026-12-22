@@ -2,16 +2,16 @@
 
 **Give your AI an inbox.** Run Dispatch locally, connect a mailbox, then choose how to work. Use an MCP client, run an optional background agent, or do both. Mail, contacts and activity stay with the mailbox when you switch assistants.
 
-[Windows and Linux test builds](https://github.com/Unasserted-Labs/dispatch/actions/workflows/verify.yml) · [Connect a provider](docs/providers.md) · [Architecture and tests](docs/architecture.md)
+[Desktop test builds](https://github.com/Unasserted-Labs/dispatch/actions/workflows/verify.yml) · [Connect a provider](docs/providers.md) · [Architecture and tests](docs/architecture.md) · [Follow one message](docs/engineering.md) · [Self-host](docs/server.md)
 
 ## Try the standalone app
 
-1. Choose the successful **Verify DISPATCH** run for the mailbox branch or pull request. Download `dispatch-win-x64` or `dispatch-linux-x64` from **Artifacts** and extract the ZIP. GitHub may require sign-in. The standalone build includes the .NET runtime and web UI.
-2. Start `Dispatch.exe` on Windows. On Linux, run `chmod +x Dispatch` and then `./Dispatch`. Keep the process running. Your browser opens on Inbox. For a headless launch use `--no-browser` and open the private URL in the printed launch file on this machine.
-3. Confirm **Local capture**. Choose **Simulate mail** and add a fictional question. Open the thread, save a reply, then **Capture locally**. Check the result in **Activity**. No external account is needed.
+1. Choose the successful **Verify DISPATCH** run for the desktop branch or pull request. Download `dispatch-win-x64`, `dispatch-linux-x64` or `dispatch-osx-arm64` from **Artifacts** and extract the ZIP. GitHub may require sign-in. The standalone build includes the .NET runtime and web UI.
+2. Start `Dispatch.exe` on Windows. On Linux or macOS, run `chmod +x Dispatch` and then `./Dispatch`. Keep the process running. Photino opens Inbox. Use the tray menu for focused review or to quit. Use `--browser` for the system browser. See [desktop prerequisites](docs/engineering.md#7-desktop). For a headless launch use `--no-browser` and open the private URL in the printed launch file on this machine.
+3. Confirm **Local capture**. Choose **Simulate message** in the empty inbox or **Simulate mail** under filters and add a fictional question. Open the thread, save a reply, then **Capture locally**. Check the result in **Activity**. No external account is needed.
 4. For a real mailbox, use **Settings → Add mailbox** and follow the [IMAP, SMTP or Gmail guide](docs/providers.md). Review the address and permissions before choosing live delivery.
 
-This is a breaking change. The earlier CRM database, grants, settings and scheduled jobs stay in their original location. Dispatch creates new data under `DispatchMailboxV1`. There is no legacy import. Stop older instances separately if they are still running. Older releases do not contain this rewrite.
+This is a breaking change. The earlier CRM database, grants, settings and scheduled jobs stay in their original location. Dispatch creates new data under `DispatchMailboxV1`. The per-mailbox preview files from PR #7 also remain separate. Back up the folder before switching. There is no legacy import. Stop older instances separately if they are still running. Older releases do not contain this rewrite.
 
 ## Connect Codex or another MCP client
 
@@ -27,7 +27,7 @@ Try this with the internal AI disconnected.
 
 ## Try unattended work
 
-In **Agent**, connect **Scripted AI**. Preview a thread, then enable **Run on incoming mail**, **Automatic replies** and **Enable automation**. Save with local capture still on. Close the MCP client and simulate a new support question ending in a question mark. Expect one captured reply. Simulate a contract negotiation and look under **Needs attention**.
+In **Agent**, connect **Scripted AI**. Preview a thread, then enable **Run on incoming mail**, **Automatic replies** and **Enable automation**. Save with local capture still on. Close the MCP client and simulate a new support question ending in a question mark. Expect one captured reply. Simulate a contract negotiation and look under **Needs review**.
 
 Scripted AI is a deterministic test provider. Choose a [real model](docs/providers.md#optional-ai) to apply Markdown instructions. Previews can consume model usage and never submit mail. Remote AI and external clients may receive mailbox data. Live delivery requires a separate owner confirmation.
 
