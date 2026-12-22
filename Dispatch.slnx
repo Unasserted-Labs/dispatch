@@ -2,4 +2,10 @@
   <Project Path="src/Dispatch.Api/Dispatch.Api.csproj" />
   <Project Path="src/Dispatch.AppHost/Dispatch.AppHost.csproj" />
   <Project Path="tests/Dispatch.Contracts/Dispatch.Contracts.csproj" />
+  <Project Path="src/Dispatch.Domain/Dispatch.Domain.csproj" />
+  <Project Path="src/Dispatch.Persistence/Dispatch.Persistence.csproj" />
+  <Project Path="src/Dispatch.Infrastructure/Dispatch.Infrastructure.csproj" />
+  <Project Path="src/Dispatch.Agents/Dispatch.Agents.csproj" />
+  <Project Path="src/Dispatch.Application/Dispatch.Application.csproj" />
+  <Project Path="src/Dispatch.Mcp/Dispatch.Mcp.csproj" />
 </Solution>

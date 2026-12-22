@@ -1,5 +1,4 @@
 using Dispatch.Domain;
-using Dispatch.Security;
 using System.Text.Json;
 using static Dispatch.Domain.Rules;
 
@@ -75,7 +74,7 @@ public sealed partial class Mailbox
             (scopes.Intersect(["send", "delegate"]).Any() && !scopes.Contains("draft")))
             throw new DomainError("Read is required. Sending and delegation also require draft access.");
         var id = Id();
-        var token = LocalAccess.Token();
+        var token = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
         db.Run("INSERT INTO grants VALUES($0,$1,$2,$3,$4,0)", id, name, Hash(token), JsonSerializer.Serialize(scopes), Live);
         db.Log(actor, "grant", "Created " + id + " · " + string.Join(", ", scopes));
         var command = Environment.ProcessPath!;
