@@ -228,8 +228,8 @@ def exercise(root, peers, cert, folders, sends):
         for body, state in [("Yes, こんにちは!", "Accepted"), ("Refuse permanently", "Failed"),
                             ("Lost acknowledgement", "Unknown")]:
             draft = app.call("save_draft", thread=thread, body=body)
-            assert app.call("submit_draft", id=draft["id"])["state"] == state
-            assert app.call("submit_draft", id=draft["id"])["state"] == state
+            assert app.call("submit_draft", live=True, id=draft["id"])["state"] == state
+            assert app.call("submit_draft", live=True, id=draft["id"])["state"] == state
         assert len(sends) == 3
         received = email.message_from_bytes(sends[0], policy=email.policy.default)
         assert str(received["From"]) == OWNER and str(received["To"]) == PEER
@@ -238,12 +238,12 @@ def exercise(root, peers, cert, folders, sends):
         assert len(app.call("get_thread", thread=thread)) == 7
 
     with App(root, SSL_CERT_FILE=cert) as app:
-        assert app.call("submit_draft", id=draft["id"])["state"] == "Unknown"
+        assert app.call("submit_draft", live=True, id=draft["id"])["state"] == "Unknown"
         assert len(sends) == 3
         # Provider-side Sent evidence resolves an ambiguous result, with no retry.
         folders["Sent"].append(sends[-1])
         app.call("sync_mail")
-        assert app.call("submit_draft", id=draft["id"])["state"] == "Accepted"
+        assert app.call("submit_draft", live=True, id=draft["id"])["state"] == "Accepted"
         assert len(sends) == 3
 
 

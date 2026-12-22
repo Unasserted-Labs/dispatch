@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.StaticFiles;
 
 
+if (args.Contains("--mcp")) { await Dispatch.Integrations.DispatchMcp.Run(args); return; }
 var noBrowser = args.Contains("--no-browser");
 var builder = WebApplication.CreateBuilder(args.Where(a => a != "--no-browser").ToArray());
 noBrowser |= builder.Configuration.GetValue<bool>("Dispatch:NoBrowser");
@@ -32,7 +33,7 @@ var keys = new DirectoryInfo(Path.Combine(root,"keys"));
 keys.Create();
 var protection = builder.Services.AddDataProtection().SetApplicationName("Unasserted.Dispatch.Mailbox").PersistKeysToFileSystem(keys);
 if (OperatingSystem.IsWindows()) protection.ProtectKeysWithDpapi();
-builder.Services.AddSingleton(sp => new Mailbox(root,sp.GetRequiredService<IDataProtectionProvider>()));
+builder.Services.AddSingleton(sp => new Mailbox(root,sp.GetRequiredService<IDataProtectionProvider>(),address));
 builder.Services.AddSingleton<LocalAccess>();
 builder.Services.AddCors(o => o.AddDefaultPolicy(p => p.WithOrigins(uiOrigin).AllowAnyHeader().AllowAnyMethod().AllowCredentials()));
 var app = builder.Build();
@@ -79,6 +80,8 @@ app.MapPost("/api/action", async (JsonElement body, HttpContext ctx, LocalAccess
     access.Owner(ctx.Request);
     return Results.Json(await mailbox.Execute(body,null,ct));
 });
+app.MapPost("/agent/action", async (JsonElement body,HttpContext ctx,Mailbox mailbox,CancellationToken ct) =>
+    Results.Json(await mailbox.Execute(body,ctx.Request.Headers.Authorization.ToString(),ct)));
 // The standalone executable embeds the same React app. Development uses Vite; no second backend exists.
 var assembly = Assembly.GetExecutingAssembly();
 var embedded = assembly.GetManifestResourceNames().Where(n => n.StartsWith("DispatchUi/", StringComparison.Ordinal)).ToDictionary(n => n[11..].Replace('\\','/'), n => n, StringComparer.Ordinal);

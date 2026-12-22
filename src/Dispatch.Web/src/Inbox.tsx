@@ -137,7 +137,10 @@ function Reader({
   const person = contacts?.find((c) => c.email === address);
   async function submit(m: Message) {
     if (status.live && !confirm("Send live to " + m.recipient + "?")) return;
-    const result = await run<{ state: string }>("submit_draft", { id: m.id });
+    const result = await run<{ state: string }>("submit_draft", {
+      id: m.id,
+      live: status.live,
+    });
     if (result) notify(result.state);
   }
   return (

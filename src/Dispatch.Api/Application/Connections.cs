@@ -42,6 +42,8 @@ public sealed partial class Mailbox
                 server.Check();
                 Secret(key,server);
             }
+            db.Run("UPDATE grants SET revoked=1");
+            SaveConfig("mail changed",Config with { Enabled=false,AutoSend=false });
             db.Set("reader",reader);
             db.Set("sender",sender);
             db.Set("sync","Not synced");

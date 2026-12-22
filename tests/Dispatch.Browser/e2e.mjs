@@ -101,7 +101,22 @@ try {
   await shot('inbox');
   for (const name of ['Agent','Settings','Activity']) {
     await navigate(name);
+    if(name==='Activity') await page.locator('article').first().waitFor();
+    if(name==='Agent') await page.getByRole('button',{name:'Save instructions'}).waitFor();
+    if(await page.getByRole('button',{name:'Dismiss'}).isVisible()) await click('Dismiss');
     await shot(name.toLowerCase());
+    if(name==='Settings'){
+      await click('Connect MCP client');
+      await dialog().getByLabel('Client name').fill('Local test client');
+      await dialog().getByLabel('Prepare drafts').check();
+      await dialog().getByLabel('Allow mailbox access').check();
+      await click('Create grant',dialog());
+      await click('Done',dialog());
+      assert.deepEqual((await call('list_grants'))[0].scopes.sort(),['draft','read']);
+      page.once('dialog',d=>d.accept());
+      await click('Revoke');
+      await page.getByText('Revoked',{exact:true}).waitFor();
+    }
   }
   await page.getByLabel('Filter activity').fill('Captured');
   await page.locator('article').getByText('Captured',{exact:true}).waitFor();

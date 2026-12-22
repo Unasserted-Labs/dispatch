@@ -796,3 +796,15 @@ pre {
   max-width: 100%;
   overflow: auto;
 }
+.grant {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+.grant p {
+  font-size: 13px;
+}
+.grant button {
+  flex: none;
+}

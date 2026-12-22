@@ -9,7 +9,7 @@ namespace Dispatch.Application;
 
 public sealed partial class Mailbox : IDisposable
 {
-    readonly string root;
+    readonly string root, address;
     readonly IDataProtectionProvider protection;
     string actor = "owner";
     string Index => Path.Combine(root,"mailboxes.json");
@@ -19,9 +19,10 @@ public sealed partial class Mailbox : IDisposable
     readonly SemaphoreSlim gate = new(1,1);
     DispatchStore db;
     string Pointer => Path.Combine(root,"active");
-    public Mailbox(string root, IDataProtectionProvider protection)
+    public Mailbox(string root, IDataProtectionProvider protection,string address)
     {
         this.root = root;
+        this.address = address;
         this.protection = protection;
         lease = new(Path.Combine(root, "lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         db = File.Exists(Pointer) ? new(root, File.ReadAllText(Pointer)) : Create("local@example.invalid");
@@ -50,8 +51,12 @@ public sealed partial class Mailbox : IDisposable
         await gate.WaitAsync(ct);
         try
         {
-            if (bearer != null) throw new DomainError("Invalid connection.",401);
-            if (op != "get_status" && Text(request,"mailboxId") != db.MailboxId)
+            caller = bearer == null ? null : Authenticate(bearer);
+            actor = caller?.Id ?? "owner";
+            if (!Can(op)) throw new DomainError("This connection lacks permission for that operation.",403);
+            if (caller != null && (request.TryGetProperty("mailboxId",out _) || input.TryGetProperty("mailboxId",out _)))
+                throw new DomainError("Mailbox is fixed by this connection.",403);
+            if (caller == null && op != "get_status" && Text(request,"mailboxId") != db.MailboxId)
                 throw new DomainError("The active mailbox changed. Reload before continuing.",409);
             if (op is "create_mailbox" or "select_mailbox")
             {
@@ -71,7 +76,14 @@ public sealed partial class Mailbox : IDisposable
             }
             return op switch
             {
-                "get_status" => Status(),
+                "get_status" or "setup_status" => Status(),
+                "list_capabilities" => Capabilities(),
+                "create_grant" => CreateGrant(input),
+                "list_grants" => Grants(input),
+                "revoke_grant" => Revoke(input),
+                "get_agent_config" => Config,
+                "update_instructions" or "set_schedule" or "pause_agent" or "resume_agent" => ChangeConfig(op,input),
+                "assign_task" or "get_task" or "message_agent" or "cancel_task" or "list_tasks" => throw new DomainError("Agent disconnected or paused.",409),
                 "capture_inbound" => CaptureInbound(input),
                 "search_threads" => Search(input),
                 "get_thread" => Thread(input),
@@ -81,7 +93,7 @@ public sealed partial class Mailbox : IDisposable
                 "get_activity" => Activity(input),
                 "save_draft" => Draft(input),
                 "discard_draft" => Discard(input),
-                "submit_draft" => await Submit(Required(input,"id"),false,ct),
+                "submit_draft" => await Submit(Required(input,"id"),false,ct,caller != null ? Live : Flag(input,"live")),
                 "configure_mail" => ConfigureMail(input),
                 "set_delivery" => Delivery(input),
                 "set_pause" => Pause(input),
@@ -92,11 +104,16 @@ public sealed partial class Mailbox : IDisposable
                 _ => throw new DomainError("Unsupported operation.",404)
             };
         }
-        finally { gate.Release(); }
+        catch (DomainError e) when (caller != null && e.Status == 403)
+        {
+            db.Log(actor,"denied",Scope(op) == null ? "Owner operation denied" : op);
+            throw;
+        }
+        finally { caller=null; actor="owner"; gate.Release(); }
     }
-    object Status() => new { mailboxId = db.MailboxId, email = db.Address, live = Live, enabled = false,
-        paused = Paused, ai = "off", reader = Reader, sender = Sender, historyIncomplete = true,
-        days = Days, sync = db.Get("sync","Not synced"),lastSync = db.Get("lastSync",0L), mailboxes = Accounts() };
+    object Status() => new { mailboxId = db.MailboxId, email = db.Address, live = Live, enabled = Config.Enabled,
+        paused = Paused, ai = Config.Ai, reader = Reader, sender = Sender, historyIncomplete = true,
+        days = Days, sync = db.Get("sync","Not synced"),lastSync = db.Get("lastSync",0L), mailboxes = caller == null ? Accounts() : [] };
     object CaptureInbound(JsonElement input)
     {
         if (Live || Reader != "none") throw new DomainError("Simulate inbound mail only in a local capture mailbox.",403);

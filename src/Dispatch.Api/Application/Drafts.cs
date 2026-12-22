@@ -66,11 +66,19 @@ public sealed partial class Mailbox
         return new { discarded=true };
     }
 
-    async Task<object> Submit(string id,bool automatic,CancellationToken ct)
+    async Task<object> Submit(string id,bool automatic,CancellationToken ct,bool confirmedLive)
     {
         var row = Message(id);
         var thread = (string)row["thread"]!;
         if ((string?)row["state"] != "Draft") return new { state=row["state"] };
+        if (confirmedLive != Live) throw new DomainError("Delivery mode changed. Review this submission.",409);
+        if (automatic || caller != null)
+        {
+            if (row["parent"] is not string source || (long?)Message(source)["safe"] != 1 ||
+                (caller != null && (string?)row["author"] != caller.Id) ||
+                (Live && (string)Message(source)["external"]! is string external && external.StartsWith("capture/")))
+                throw new DomainError("Only a reply to a safe inbound message is allowed.",403);
+        }
         var recipient = Email((string)row["recipient"]!);
         if (Paused || Blocked(recipient) || recipient == db.Address) throw new DomainError("Delivery paused or recipient restricted.",403);
         if (row["parent"] is string parent && db.Scalar("SELECT id FROM messages WHERE thread=$0 AND direction!='drafts' ORDER BY at DESC,rowid DESC LIMIT 1",thread) as string != parent)

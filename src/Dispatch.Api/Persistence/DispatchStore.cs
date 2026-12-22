@@ -34,6 +34,7 @@ public sealed class DispatchStore : IDisposable
             CREATE INDEX IF NOT EXISTS chronology ON messages(thread,at DESC);
             CREATE INDEX IF NOT EXISTS rfc ON messages(mid);
             CREATE INDEX IF NOT EXISTS nativeThreads ON messages(native);
+            CREATE TABLE IF NOT EXISTS grants(id TEXT PRIMARY KEY,name TEXT,hash TEXT UNIQUE,scopes TEXT,live INTEGER,revoked INTEGER);
             CREATE TABLE IF NOT EXISTS blocked(email TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS contacts(email TEXT PRIMARY KEY,name TEXT,tags TEXT,notes TEXT);
             CREATE TABLE IF NOT EXISTS activity(id INTEGER PRIMARY KEY, at INTEGER, actor TEXT, action TEXT, detail TEXT, thread TEXT, task TEXT);
