@@ -25,8 +25,8 @@ public sealed partial class Mailbox
     AgentInput ContextFor(string message, string instruction)
     {
         var row = Message(message);
-        var body = (string)row["body"]!;
-        return new(Config.Instructions, instruction, (string)row["subject"]!, body);
+        var body = row.Body;
+        return new(Config.Instructions, instruction, row.Subject, body);
     }
 
     // Permit a single bounded proposal. Free text can only become a local draft.
@@ -42,9 +42,10 @@ public sealed partial class Mailbox
     }
     bool Budget()
     {
-        db.Run("DELETE FROM usage WHERE at<$0", Now - 3600000);
-        if ((long)db.Scalar("SELECT count(*) FROM usage")! >= Config.HourlyLimit) return false;
-        db.Run("INSERT INTO usage VALUES($0)", Now);
+        var cutoff = Now - 3600000;
+        db.Use(c => c.Usage.Where(x => x.At < cutoff).ExecuteDelete());
+        if (db.Use(c => c.Usage.Count()) >= Config.HourlyLimit) return false;
+        db.Insert(new Usage(Now));
         return true;
     }
 
@@ -74,13 +75,13 @@ public sealed partial class Mailbox
                 if (db.Get("sync", "") == "Catching up") nextPoll = Now + 2000;
             }
             if (!Running) return;
-            if (db.Scalar("SELECT id FROM jobs WHERE status='Queued' AND due<=$0 ORDER BY due LIMIT 1", Now) is not string id) return;
+            if (db.Use(c => c.Jobs.Where(j => j.Status == "Queued" && j.Due <= Now).OrderBy(j => j.Due).Select(j => j.Id).FirstOrDefault()) is not string id) return;
             var mailbox = db;
             try { await ProcessJob(id, ct); }
             catch (Exception error)
             {
-                if (db != mailbox || db.Scalar("SELECT status FROM jobs WHERE id=$0", id) as string is not ("Queued" or "Running")) return;
-                if (error is ProviderFailure { Retryable: true } && (long)Job(id)["attempts"]! < 3)
+                if (db != mailbox || db.Use(c => c.Jobs.Where(j => j.Id == id).Select(j => j.Status).SingleOrDefault()) is not ("Queued" or "Running")) return;
+                if (error is ProviderFailure { Retryable: true } && Job(id).Attempts < 3)
                     Hold(id, "Provider unavailable", 30000);
                 else
                 {
@@ -95,31 +96,31 @@ public sealed partial class Mailbox
 
     void Hold(string id, string reason, long delay)
     {
-        db.Run("UPDATE jobs SET status='Queued',due=$1,result=$2 WHERE id=$0", id, Now + delay, reason);
-        db.Log(actor, "held", reason, Job(id)["thread"] as string, id);
+        db.Use(c => c.Jobs.Where(j => j.Id == id).ExecuteUpdate(u => u.SetProperty(j => j.Status, "Queued").SetProperty(j => j.Due, Now + delay).SetProperty(j => j.Result, reason)));
+        db.Log(actor, "held", reason, Job(id).Thread, id);
     }
-    bool Valid(Dictionary<string, object?> job)
+    bool Valid(JobEntry job)
     {
-        var anchor = (string)job["anchor"]!;
-        var thread = (string)job["thread"]!;
+        var anchor = job.Anchor;
+        var thread = job.Thread;
         var config = Config;
-        var send = (long)job["canSend"]! == 1;
-        var schedule = (string?)job["origin"] == "schedule";
-        if (!Running || Live != ((long)job["mode"]! == 1) || config.Version != (long)job["version"]! ||
-            !Trusted((string)job["requester"]!, schedule ? "configure" : "delegate", send) ||
+        var send = job.CanSend;
+        var schedule = job.Origin == "schedule";
+        if (!Running || Live != (job.Mode) || config.Version != job.Version ||
+            !Trusted(job.Requester, schedule ? "configure" : "delegate", send) ||
             !Trusted(config.PolicyOwner, "configure", send) || (send && !config.AutoSend) ||
             Latest(thread) != anchor ||
-            db.Scalar("SELECT id FROM messages WHERE thread=$0 ORDER BY rowid DESC LIMIT 1", thread) as string != anchor) return false;
+            LastInserted(thread) != anchor) return false;
         var row = Message(anchor);
-        if ((long)row["safe"]! != 1 || Blocked((string)row["sender"]!)) return false;
-        return !send || !Live || (Reader != "none" && config.Ai != "scripted" && !((string)row["external"]!).StartsWith("capture/"));
+        if (row.Safe == false || Blocked(row.Sender)) return false;
+        return !send || !Live || (Reader != "none" && config.Ai != "scripted" && !(row.External).StartsWith("capture/"));
     }
 
     async Task<bool> Refresh(string id, CancellationToken ct)
     {
         if (Reader == "none") return true;
         try { await Sync(ct); } catch (DomainError) { Hold(id, "Waiting for sync", 60000); return false; }
-        var needsSent = (long)Job(id)["canSend"]! == 1 || (string?)Job(id)["origin"] == "schedule";
+        var needsSent = Job(id).CanSend || Job(id).Origin == "schedule";
         if (db.Get("sync", "") != "Up to date" && (needsSent || db.Get("sync", "") != "Inbox only"))
         {
             Hold(id, "Waiting for complete Inbox and Sent visibility", 60000);
@@ -131,22 +132,22 @@ public sealed partial class Mailbox
     async Task ProcessJob(string id, CancellationToken ct)
     {
         var job = Job(id);
-        var thread = (string)job["thread"]!;
+        var thread = job.Thread;
         if (!Valid(job)) { Finish(id, "Cancelled", "Thread, restriction or permission changed"); return; }
-        if ((string?)job["origin"] != "inbound" || Live)
+        if (job.Origin != "inbound" || Live)
         {
             if (!await Refresh(id, ct)) return;
             if (!Valid(job)) { Finish(id, "Cancelled", "Conversation changed during refresh"); return; }
         }
-        if (db.Scalar("SELECT 1 FROM jobs WHERE thread=$0 AND status='Decision'", thread) != null)
+        if (HasDecision(thread))
         {
             Finish(id, "Cancelled", "Already waiting for review");
             return;
         }
-        if ((long)job["attempts"]! >= 3) { Finish(id, "Failed", "Attempt limit reached"); return; }
-        var context = ContextFor((string)job["anchor"]!, (string)job["instruction"]!);
+        if (job.Attempts >= 3) { Finish(id, "Failed", "Attempt limit reached"); return; }
+        var context = ContextFor(job.Anchor, job.Instruction);
         if (!Budget()) { Hold(id, "Hourly inference limit reached", 60000); return; }
-        db.Run("UPDATE jobs SET status='Running',result='Preparing a proposal',attempts=attempts+1 WHERE id=$0", id);
+        if (db.Use(c => c.Jobs.Where(j => j.Id == id && j.Status == "Queued").ExecuteUpdate(u => u.SetProperty(j => j.Status, "Running").SetProperty(j => j.Result, "Preparing a proposal").SetProperty(j => j.Attempts, j => j.Attempts + 1))) != 1) return;
         var model = await Model(ct);
         var original = db;
         Proposal proposal;
@@ -154,12 +155,12 @@ public sealed partial class Mailbox
         gate.Release();
         try { proposal = await Propose(model, context, ct); }
         finally { await gate.WaitAsync(CancellationToken.None); actor = "runner"; }
-        if (original != db || db.Scalar("SELECT status FROM jobs WHERE id=$0", id) as string != "Running") return;
+        if (original != db || db.Use(c => c.Jobs.Where(j => j.Id == id).Select(j => j.Status).SingleOrDefault()) != "Running") return;
         if (Paused || Config.Paused) { Hold(id, "Paused", 1000); return; }
         job = Job(id);
         if (!Valid(job)) { Finish(id, "Cancelled", "Thread or permission changed during inference"); return; }
         if (proposal.Action == "Decision") { Finish(id, "Decision", "Owner review required"); return; }
-        var send = proposal.Action == "Reply" && (long)job["canSend"]! == 1;
+        var send = proposal.Action == "Reply" && job.CanSend;
         if (send && Live)
         {
             if (!await Refresh(id, ct)) return;
@@ -167,17 +168,17 @@ public sealed partial class Mailbox
             gate.Release();
             await gate.WaitAsync(CancellationToken.None);
             actor = "runner";
-            if (original != db || db.Scalar("SELECT status FROM jobs WHERE id=$0", id) as string != "Running") return;
+            if (original != db || db.Use(c => c.Jobs.Where(j => j.Id == id).Select(j => j.Status).SingleOrDefault()) != "Running") return;
             if (Paused || Config.Paused) { Hold(id, "Paused", 1000); return; }
             job = Job(id);
         }
         ct.ThrowIfCancellationRequested();
         if (!Valid(job)) { Finish(id, "Cancelled", "Thread or permission changed before submission"); return; }
         var draft = Draft(JsonSerializer.SerializeToElement(new { thread, body = proposal.Body }));
-        db.Run("UPDATE jobs SET draft=$1 WHERE id=$0", id, draft.Id);
+        db.Use(c => c.Jobs.Where(j => j.Id == id).ExecuteUpdate(u => u.SetProperty(j => j.Draft, draft.Id)));
         if (!send) { Finish(id, "Draft", "Saved for review"); return; }
-        await Submit(draft.Id, true, ct, (long)job["mode"]! == 1);
-        var state = (string)Message(draft.Id)["state"]!;
+        await Submit(draft.Id, true, ct, job.Mode);
+        var state = Message(draft.Id).State;
         Finish(id, state, state == "Unknown" ? "Uncertain delivery. Check Sent." : "Same-thread reply · " + state);
     }
 }

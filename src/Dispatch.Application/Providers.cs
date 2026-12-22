@@ -77,7 +77,7 @@ public sealed partial class Mailbox
         }
         db.Atomic(() =>
         {
-            db.Run("DELETE FROM settings WHERE key='model-key'");
+            db.Use(c => c.Settings.Where(x => x.Key == "model-key").ExecuteDelete());
             if (key != null) Secret("model-key", key);
             SaveConfig("configure_ai", Config with { Ai = ai, Enabled = false, AutoSend = false, Model = model });
         });

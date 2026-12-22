@@ -7,8 +7,9 @@ namespace Dispatch.Application;
 
 public sealed partial class Mailbox
 {
-    Dictionary<string, object?> Message(string id) =>
-        db.Rows("SELECT * FROM messages WHERE id=$0", id).SingleOrDefault() ?? throw new DomainError("Message not found.", 404);
+    MailItem Message(string id) => db.Use(c => c.Messages.SingleOrDefault(m => m.Id == id)) ?? throw new DomainError("Message not found.", 404);
+    MailItem? LastNonDraft(string thread) => db.Use(c => c.Messages.Where(m => m.Thread == thread && m.Direction != "drafts")
+        .OrderByDescending(m => m.At).ThenByDescending(m => EF.Property<long>(m, "Sequence")).FirstOrDefault());
 
     sealed record Saved(string Id, string Thread);
     Saved Draft(JsonElement input)
@@ -22,25 +23,24 @@ public sealed partial class Mailbox
         if (existing.Length > 0)
         {
             var prior = Message(existing);
-            if ((string?)prior["state"] != "Draft" || (actor != "owner" && (string?)prior["author"] != actor))
+            if (prior.State != "Draft" || (actor != "owner" && prior.Author != actor))
                 throw new DomainError("Cannot edit this draft.", 403);
-            thread = (string)prior["thread"]!;
-            recipient = (string)prior["recipient"]!;
-            subject = (string)prior["subject"]!;
-            native = (string?)prior["native"];
-            reply = (string?)prior["reference"];
-            parent = (string?)prior["parent"];
+            thread = prior.Thread;
+            recipient = prior.Recipient;
+            subject = prior.Subject;
+            native = prior.Native;
+            reply = prior.Reference;
+            parent = prior.Parent;
         }
         else if (thread.Length > 0)
         {
-            var source = db.Rows("SELECT * FROM messages WHERE thread=$0 AND direction!='drafts' ORDER BY at DESC,rowid DESC LIMIT 1", thread)
-                .SingleOrDefault() ?? throw new DomainError("Conversation not found.", 404);
-            recipient = Email((string)source[(string?)source["direction"] == "inbox" ? "sender" : "recipient"]!);
+            var source = LastNonDraft(thread) ?? throw new DomainError("Conversation not found.", 404);
+            recipient = Email(source.Direction == "inbox" ? source.Sender : source.Recipient);
             if (Text(input, "to") is { Length: > 0 } to && Email(to) != recipient) throw new DomainError("Reply recipient cannot change.", 403);
-            subject = Header((string)source["subject"]!);
-            native = (string?)source["native"];
-            reply = (string?)source["mid"];
-            parent = (string?)source["id"];
+            subject = Header(source.Subject);
+            native = source.Native;
+            reply = source.Mid;
+            parent = source.Id;
         }
         else
         {
@@ -50,10 +50,9 @@ public sealed partial class Mailbox
         }
         db.Atomic(() =>
         {
-            if (existing.Length > 0) db.Run("DELETE FROM messages WHERE id=$0", existing);
-            db.Run("""
-                INSERT INTO messages VALUES($0,$1,$2,$3,$4,$5,$6,$7,$8,$9,'drafts',0,'Draft',$10,$9,$11,$12)
-                """, id, thread, "draft/" + id, id + "@" + db.Address.Split('@').Last(), native, db.Address, recipient, subject, body, Now, reply, actor, parent);
+            if (existing.Length > 0) db.Use(c => c.Messages.Where(m => m.Id == existing).ExecuteDelete());
+            var now = Now;
+            db.Insert(new MailItem(id, thread, "draft/" + id, id + "@" + db.Address.Split('@').Last(), native, db.Address, recipient, subject, body, now, "drafts", false, "Draft", reply, now, actor, parent));
             db.Log(actor, "draft", "Saved locally", thread);
         });
         return new(id, thread);
@@ -62,37 +61,37 @@ public sealed partial class Mailbox
     {
         var id = Required(input, "id");
         var message = Message(id);
-        if (db.Run("DELETE FROM messages WHERE id=$0 AND state='Draft'", id) == 0) throw new DomainError("Draft is no longer editable.", 409);
-        db.Log(actor, "draft", "Discarded", message["thread"] as string);
+        if (db.Use(c => c.Messages.Where(m => m.Id == id && m.State == "Draft").ExecuteDelete()) == 0) throw new DomainError("Draft is no longer editable.", 409);
+        db.Log(actor, "draft", "Discarded", message.Thread);
         return new { discarded = true };
     }
 
     async Task<object> Submit(string id, bool automatic, CancellationToken ct, bool confirmedLive)
     {
         var row = Message(id);
-        var thread = (string)row["thread"]!;
-        if ((string?)row["state"] != "Draft") return new { state = row["state"] };
+        var thread = row.Thread;
+        if (row.State != "Draft") return new { state = row.State };
         if (confirmedLive != Live) throw new DomainError("Delivery mode changed. Review this submission.", 409);
         if (automatic || caller != null)
         {
-            if (row["parent"] is not string source || (long?)Message(source)["safe"] != 1 ||
-                (caller != null && (string?)row["author"] != caller.Id) ||
-                (Live && ((string)Message(source)["external"]!).StartsWith("capture/")) ||
-                db.Scalar("SELECT id FROM messages WHERE thread=$0 AND direction!='drafts' ORDER BY rowid DESC LIMIT 1", thread) as string != source)
+            if (row.Parent is not string source || Message(source).Safe == false ||
+                (caller != null && row.Author != caller.Id) ||
+                (Live && (Message(source).External).StartsWith("capture/")) ||
+                LastInserted(thread, true) != source)
                 throw new DomainError("Only a reply to a safe inbound message is allowed.", 403);
         }
-        var recipient = Email((string)row["recipient"]!);
+        var recipient = Email(row.Recipient);
         if (Paused || Blocked(recipient) || recipient == db.Address) throw new DomainError("Delivery paused or recipient restricted.", 403);
-        if (row["parent"] is string parent && db.Scalar("SELECT id FROM messages WHERE thread=$0 AND direction!='drafts' ORDER BY at DESC,rowid DESC LIMIT 1", thread) as string != parent)
+        if (row.Parent is string parent && LastNonDraft(thread)?.Id != parent)
             throw new DomainError("Thread changed. Review the latest message before replying.", 409);
-        var envelope = new Envelope(db.Address, recipient, (string)row["subject"]!, (string)row["body"]!,
-            (string)row["mid"]!, row["reference"] as string, row["native"] as string, automatic);
+        var envelope = new Envelope(db.Address, recipient, row.Subject, row.Body,
+            row.Mid!, row.Reference, row.Native, automatic);
         IMailSender sender = Live ? GetSender() : new Capture();
         // Persist the irreversible boundary before invoking the transport. Even a process crash
         // becomes Unknown on restart, never a second submission.
         db.Atomic(() =>
         {
-            db.Run("UPDATE messages SET state='Submitting',direction='sent',at=$1 WHERE id=$0", id, Now);
+            if (db.Use(c => c.Messages.Where(m => m.Id == id && m.State == "Draft").ExecuteUpdate(u => u.SetProperty(m => m.State, "Submitting").SetProperty(m => m.Direction, "sent").SetProperty(m => m.At, Now))) != 1) throw new DomainError("Submission already claimed.", 409);
             db.Log(actor, "submit", Live ? "Submitting live" : "Local capture", thread);
         });
         Submission result;
@@ -101,7 +100,7 @@ public sealed partial class Mailbox
         catch (Exception) { result = new(Outcome.Unknown); }
         db.Atomic(() =>
         {
-            db.Run("UPDATE messages SET state=$1,reference=$2 WHERE id=$0", id, result.State.ToString(), result.Reference);
+            db.Use(c => c.Messages.Where(m => m.Id == id).ExecuteUpdate(u => u.SetProperty(m => m.State, result.State.ToString()).SetProperty(m => m.Reference, result.Reference)));
             db.Log(actor, "delivery", result.State.ToString(), thread);
         });
         return new { state = result.State.ToString() };

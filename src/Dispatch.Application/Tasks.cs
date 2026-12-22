@@ -26,10 +26,9 @@ public sealed partial class Mailbox
         bool maySend = config.AutoSend && Trusted(requester, origin == "schedule" ? "configure" : "delegate", true);
         db.Atomic(() =>
         {
-            if (db.Run("""
-                INSERT OR IGNORE INTO jobs VALUES($0,$1,$2,$3,$4,$5,$6,$7,'Queued','Waiting',$8,0,$9,$10,$11,NULL)
-                """, id, thread, origin, requester, config.Version, instruction, due, Now, maySend, anchor, Live, key) > 0)
-                db.Log(requester, "queued", origin, thread, id);
+            if (key != null && db.Use(c => c.Jobs.Any(j => j.EventKey == key))) return;
+            db.Insert(new JobEntry(id, thread, origin, requester, config.Version, instruction, due, Now, "Queued", "Waiting", maySend, 0, anchor, Live, key, null));
+            db.Log(requester, "queued", origin, thread, id);
         });
         return id;
     }
@@ -46,43 +45,49 @@ public sealed partial class Mailbox
         return new { id = Queue(thread, anchor, "assignment", actor, instruction, due) };
     }
 
-    string? Latest(string thread) => db.Scalar("SELECT id FROM messages WHERE thread=$0 ORDER BY at DESC,rowid DESC LIMIT 1", thread) as string;
-    Dictionary<string, object?> Job(string id) => db.Rows("SELECT * FROM jobs WHERE id=$0", id).SingleOrDefault()
-        ?? throw new DomainError("Task not found.", 404);
+    string? Latest(string thread) => db.Use(c => c.Messages.Where(x => x.Thread == thread).OrderByDescending(x => x.At)
+        .ThenByDescending(x => EF.Property<long>(x, "Sequence")).Select(x => x.Id).FirstOrDefault());
+    string? LastInserted(string thread, bool skipDrafts = false) => db.Use(c => c.Messages.Where(x => x.Thread == thread && (!skipDrafts || x.Direction != "drafts"))
+        .OrderByDescending(x => EF.Property<long>(x, "Sequence")).Select(x => x.Id).FirstOrDefault());
+    bool HasDecision(string thread) => db.Use(c => c.Jobs.Any(j => j.Thread == thread && j.Status == "Decision"));
+    JobEntry Job(string id) => db.Use(c => c.Jobs.SingleOrDefault(j => j.Id == id)) ?? throw new DomainError("Task not found.", 404);
     object TaskDetails(string id) => PublicJob(Job(id));
-    object PublicJob(Dictionary<string, object?> job) => new
+    object PublicJob(JobEntry job) => new
     {
         db.MailboxId,
-        id = job["id"],
-        thread = job["thread"],
-        trigger = job["origin"],
-        requester = job["requester"],
-        version = job["version"],
-        at = job["at"],
-        due = job["due"],
-        canSend = (long)job["canSend"]! == 1,
-        status = job["status"],
-        result = job["result"],
-        draft = job["draft"]
+        id = job.Id,
+        thread = job.Thread,
+        trigger = job.Origin,
+        requester = job.Requester,
+        version = job.Version,
+        at = job.At,
+        due = job.Due,
+        canSend = job.CanSend,
+        status = job.Status,
+        result = job.Result,
+        draft = job.Draft
     };
-    object Tasks(JsonElement input) => db.Rows("""
-        SELECT * FROM jobs WHERE $0='' OR thread=$0 ORDER BY at DESC,rowid DESC LIMIT 25 OFFSET $1
-        """, Text(input, "thread"), Offset(input)).Select(PublicJob).ToArray();
+    object Tasks(JsonElement input)
+    {
+        var thread = Text(input, "thread");
+        return db.Use(c => c.Jobs.Where(j => thread == "" || j.Thread == thread).OrderByDescending(j => j.At)
+            .ThenByDescending(j => EF.Property<long>(j, "Sequence")).Skip(Offset(input)).Take(25).ToArray()).Select(PublicJob).ToArray();
+    }
 
     object EditTask(string op, JsonElement input)
     {
         var id = Required(input, "id");
         var job = Job(id);
-        var thread = (string)job["thread"]!;
-        if (caller != null && (string?)job["requester"] != actor)
+        var thread = job.Thread;
+        if (caller != null && job.Requester != actor)
             throw new DomainError("Only the original requester or owner can change this task.", 403);
-        if (op == "resolve_task" && (string?)job["status"] == "Decision") Finish(id, "Resolved", "Reviewed by owner");
-        else if (op == "cancel_task" && (string?)job["status"] is "Queued" or "Running") Finish(id, "Cancelled", "Cancelled by requester");
-        else if (op == "message_agent" && (string?)job["status"] == "Queued")
+        if (op == "resolve_task" && job.Status == "Decision") Finish(id, "Resolved", "Reviewed by owner");
+        else if (op == "cancel_task" && job.Status is "Queued" or "Running") Finish(id, "Cancelled", "Cancelled by requester");
+        else if (op == "message_agent" && job.Status == "Queued")
         {
-            var instruction = job["instruction"] + "\n" + Required(input, "message", 1000);
+            var instruction = job.Instruction + "\n" + Required(input, "message", 1000);
             if (instruction.Length > 4000) throw new DomainError("Task context exceeds 4000 characters.");
-            db.Run("UPDATE jobs SET instruction=$1 WHERE id=$0", id, instruction);
+            db.Use(c => c.Jobs.Where(j => j.Id == id).ExecuteUpdate(u => u.SetProperty(j => j.Instruction, instruction)));
             db.Log(actor, op, "Added task context", thread, id);
         }
         else throw new DomainError("Task no longer accepts this change.", 409);
@@ -92,12 +97,12 @@ public sealed partial class Mailbox
     void Finish(string id, string status, string result)
     {
         var row = Job(id);
-        var thread = (string)row["thread"]!;
-        if (status == "Decision" && db.Scalar("SELECT 1 FROM jobs WHERE thread=$0 AND status='Decision'", thread) != null)
+        var thread = row.Thread;
+        if (status == "Decision" && HasDecision(thread))
             (status, result) = ("Cancelled", "Already waiting for review");
         db.Atomic(() =>
         {
-            db.Run("UPDATE jobs SET status=$1,result=$2,instruction='' WHERE id=$0", id, status, result);
+            db.Use(c => c.Jobs.Where(j => j.Id == id).ExecuteUpdate(u => u.SetProperty(j => j.Status, status).SetProperty(j => j.Result, result).SetProperty(j => j.Instruction, "")));
             db.Log(actor, status, result, thread, id);
         });
     }

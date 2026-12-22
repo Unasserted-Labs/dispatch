@@ -11,15 +11,13 @@ public sealed partial class Mailbox
     Grant? caller;
     Grant? FindGrant(string id)
     {
-        var row = db.Rows("SELECT * FROM grants WHERE id=$0", id).SingleOrDefault();
-        return row == null ? null : new(id, (string)row["name"]!,
-            JsonSerializer.Deserialize<string[]>((string)row["scopes"]!)!,
-            (long)row["live"]! == 1, (long)row["revoked"]! == 1);
+        var row = db.Use(c => c.Grants.SingleOrDefault(g => g.Id == id));
+        return row == null ? null : new(id, row.Name, JsonSerializer.Deserialize<string[]>(row.Scopes)!, row.Live, row.Revoked);
     }
     Grant Authenticate(string bearer)
     {
         if (bearer.Length == 71 && bearer.StartsWith("Bearer ", StringComparison.Ordinal) &&
-            db.Scalar("SELECT id FROM grants WHERE hash=$0 AND revoked=0", Hash(bearer[7..])) is string id &&
+            db.Use(c => c.Grants.Where(g => g.Hash == Hash(bearer.Substring(7)) && !g.Revoked).Select(g => g.Id).SingleOrDefault()) is string id &&
             FindGrant(id) is { } grant) return grant;
         throw new DomainError("Invalid, revoked or inactive mailbox connection.", 401);
     }
@@ -75,7 +73,7 @@ public sealed partial class Mailbox
             throw new DomainError("Read is required. Sending and delegation also require draft access.");
         var id = Id();
         var token = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
-        db.Run("INSERT INTO grants VALUES($0,$1,$2,$3,$4,0)", id, name, Hash(token), JsonSerializer.Serialize(scopes), Live);
+        db.Insert(new AccessGrant(id, name, Hash(token), JsonSerializer.Serialize(scopes), Live, false));
         db.Log(actor, "grant", "Created " + id + " · " + string.Join(", ", scopes));
         var command = Environment.ProcessPath!;
         string[] args = Path.GetFileNameWithoutExtension(command).Equals("dotnet", StringComparison.OrdinalIgnoreCase)
@@ -96,10 +94,10 @@ public sealed partial class Mailbox
     object Revoke(JsonElement input)
     {
         var id = Required(input, "id");
-        if (db.Run("UPDATE grants SET revoked=1 WHERE id=$0", id) == 0) throw new DomainError("Grant not found.", 404);
+        if (db.Use(c => c.Grants.Where(g => g.Id == id).ExecuteUpdate(u => u.SetProperty(x => x.Revoked, true))) == 0) throw new DomainError("Grant not found.", 404);
         db.Log(actor, "revoke", "Revoked " + id);
         return new { revoked = true };
     }
     object Grants(JsonElement input) =>
-        db.Rows("SELECT id FROM grants ORDER BY rowid DESC LIMIT 25 OFFSET $0", Offset(input)).Select(r => FindGrant((string)r["id"]!)).ToArray();
+        db.Use(c => c.Grants.OrderByDescending(x => EF.Property<long>(x, "Sequence")).Skip(Offset(input)).Take(25).Select(g => g.Id).ToArray()).Select(FindGrant).ToArray();
 }

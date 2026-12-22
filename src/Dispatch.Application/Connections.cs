@@ -22,10 +22,10 @@ public sealed partial class Mailbox
     IMailReader GetReader() => providers.Readers[providers.Get("reader", Reader).Id](Connection("reader", Reader));
     IMailSender GetSender() => providers.Senders[providers.Get("sender", Sender).Id](Connection("sender", Sender));
     void ClearMailSettings() =>
-        db.Run("DELETE FROM settings WHERE key IN ('server-reader','server-sender','checkpoint','lastSync','sentVisible')");
+        db.Use(c => c.Settings.Where(x => x.Key == "server-reader" || x.Key == "server-sender" || x.Key == "checkpoint" || x.Key == "lastSync" || x.Key == "sentVisible").ExecuteDelete());
     void ApplyMail(string reader, string sender)
     {
-        db.Run("UPDATE grants SET revoked=1");
+        db.Use(c => c.Grants.ExecuteUpdate(u => u.SetProperty(x => x.Revoked, true)));
         SaveConfig("mail changed", Config with { Enabled = false, AutoSend = false });
         db.Set("reader", reader);
         db.Set("sender", sender);
@@ -83,18 +83,18 @@ public sealed partial class Mailbox
     }
     void Expire()
     {
-        db.Run("DELETE FROM messages WHERE imported<$0 AND direction!='drafts'", Now - Days * 86400000L);
-        db.Run("DELETE FROM jobs WHERE at<$0 AND status NOT IN ('Queued','Running')", Now - Days * 86400000L);
-        db.Run("DELETE FROM activity WHERE at<$0", Now - Days * 86400000L);
+        var cutoff = Now - Days * 86400000L; db.Use(c => c.Messages.Where(x => x.Imported < cutoff && x.Direction != "drafts").ExecuteDelete());
+        db.Use(c => c.Jobs.Where(x => x.At < cutoff && x.Status != "Queued" && x.Status != "Running").ExecuteDelete());
+        db.Use(c => c.Activity.Where(x => x.At < cutoff).ExecuteDelete());
     }
     object Purge()
     {
         db.Atomic(() =>
         {
-            db.Run("DELETE FROM messages WHERE direction!='drafts'");
+            db.Use(c => c.Messages.Where(x => x.Direction != "drafts").ExecuteDelete());
             db.Set("live", false);
             db.Set("paused", true);
-            db.Run("DELETE FROM jobs");
+            db.Use(c => c.Jobs.ExecuteDelete());
             db.Log(actor, "retention", "History removed. Delivery paused.");
         });
         return Status();

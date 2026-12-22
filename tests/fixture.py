@@ -17,6 +17,10 @@ COMMAND = [str(ROOT / EXECUTABLE)] if EXECUTABLE else ['dotnet', str(ROOT / 'src
 class App:
     def __init__(self, path, **env):
         self.path = Path(path)
+        if connection := os.getenv("DISPATCH_TEST_POSTGRES"):
+            import hashlib
+            database = "test_" + hashlib.sha256(str(path).encode()).hexdigest()[:16]
+            env.update(Database__Provider="PostgreSQL", Database__ConnectionString=connection+";Database="+database)
         with socket.socket() as sock:
             sock.bind(('127.0.0.1', 0))
             self.port = sock.getsockname()[1]

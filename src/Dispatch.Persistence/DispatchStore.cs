@@ -1,109 +1,91 @@
 using System.Text.Json;
 using Dispatch.Domain;
-using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
 using static Dispatch.Domain.Rules;
 
 namespace Dispatch.Persistence;
 
-// The active mailbox has its own SQLite file, including settings, jobs, credentials and grants.
-// Operations are serialized by the application, with no transaction held while waiting on a network.
+// Mailbox serializes operations. Only synchronous groups of writes share a transaction.
+// Never keep a DbContext alive across a model call or a mail provider request.
 public sealed class DispatchStore : IDisposable
 {
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
-    readonly SqliteConnection db;
-    SqliteTransaction? transaction;
+    readonly DatabaseSettings factory;
+    DispatchDbContext? current;
     public string MailboxId { get; }
     public string Address { get; }
-    public DispatchStore(string directory, string id, string? address = null)
+
+    public DispatchStore(string directory, string id, string address) : this(DatabaseSettings.Local(directory), id, address) { }
+    public DispatchStore(DatabaseSettings settings, string? id = null, string? address = null)
     {
-        if (!Guid.TryParseExact(id, "N", out _)) throw new DomainError("Invalid mailbox.");
-        MailboxId = id;
-        var path = Path.Combine(directory, id + ".sqlite");
-        if (address == null && !File.Exists(path)) throw new DomainError("Mailbox not found.", 404);
-        db = new(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString());
-        db.Open();
-        Run("""
-            PRAGMA journal_mode=WAL;
-            PRAGMA secure_delete=ON;
-            CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS messages(
-              id TEXT PRIMARY KEY, thread TEXT NOT NULL, external TEXT NOT NULL UNIQUE, mid TEXT,
-              native TEXT, sender TEXT NOT NULL, recipient TEXT NOT NULL, subject TEXT NOT NULL, body TEXT NOT NULL,
-              at INTEGER NOT NULL, direction TEXT NOT NULL, safe INTEGER NOT NULL, state TEXT NOT NULL,
-              reference TEXT, imported INTEGER NOT NULL, author TEXT NOT NULL DEFAULT 'mail', parent TEXT);
-            CREATE INDEX IF NOT EXISTS chronology ON messages(thread,at DESC);
-            CREATE INDEX IF NOT EXISTS rfc ON messages(mid);
-            CREATE INDEX IF NOT EXISTS nativeThreads ON messages(native);
-            CREATE TABLE IF NOT EXISTS jobs(
-                id TEXT PRIMARY KEY, thread TEXT, origin TEXT, requester TEXT, version INTEGER,
-                instruction TEXT, due INTEGER, at INTEGER, status TEXT, result TEXT, canSend INTEGER,
-                attempts INTEGER, anchor TEXT, mode INTEGER, eventKey TEXT UNIQUE, draft TEXT);
-            CREATE INDEX IF NOT EXISTS dueJobs ON jobs(status,due);
-            CREATE INDEX IF NOT EXISTS relatedJobs ON jobs(thread,status);
-            CREATE TABLE IF NOT EXISTS usage(at INTEGER);
-            CREATE TABLE IF NOT EXISTS grants(id TEXT PRIMARY KEY,name TEXT,hash TEXT UNIQUE,scopes TEXT,live INTEGER,revoked INTEGER);
-            CREATE TABLE IF NOT EXISTS blocked(email TEXT PRIMARY KEY);
-            CREATE TABLE IF NOT EXISTS contacts(email TEXT PRIMARY KEY,name TEXT,tags TEXT,notes TEXT);
-            CREATE TABLE IF NOT EXISTS activity(id INTEGER PRIMARY KEY, at INTEGER, actor TEXT, action TEXT, detail TEXT, thread TEXT, task TEXT);
-            """);
-        Atomic(() =>
+        factory = settings;
+        using var db = factory.CreateDbContext();
+        db.Database.Migrate();
+        using var tx = db.Database.BeginTransaction();
+        var account = id == null ? db.Accounts.SingleOrDefault(x => x.Active) : db.Accounts.SingleOrDefault(x => x.MailboxId == id);
+        if (account is null && id != null && address == null) throw new DomainError("Mailbox not found.", 404);
+        if (account is null || !account.Active)
         {
-            Run("UPDATE messages SET state='Unknown' WHERE state='Submitting'");
-            Run("""
-                UPDATE jobs SET status=(SELECT state FROM messages WHERE id=jobs.draft),
-                    result='Recovered submission. Review the delivery state.',instruction=''
-                WHERE status='Running' AND draft IN (SELECT id FROM messages WHERE direction='sent')
-                """);
-            Run("UPDATE jobs SET status='Cancelled',instruction='',result='Interrupted. Review the thread before assigning again.' WHERE status='Running'");
-        });
-        if (address != null) Set("address", Email(address));
-        Address = Get("address", "");
-    }
-    public void Dispose() => db.Dispose();
-    SqliteCommand Command(string sql, params object?[] values)
-    {
-        var cmd = db.CreateCommand();
-        cmd.Transaction = transaction;
-        cmd.CommandText = sql;
-        for (var i = 0; i < values.Length; i++) cmd.Parameters.AddWithValue("$" + i, values[i] ?? DBNull.Value);
-        return cmd;
-    }
-    public int Run(string sql, params object?[] values)
-    {
-        using var cmd = Command(sql, values);
-        return cmd.ExecuteNonQuery();
-    }
-    public object? Scalar(string sql, params object?[] values)
-    {
-        using var cmd = Command(sql, values);
-        return cmd.ExecuteScalar();
-    }
-    public List<Dictionary<string, object?>> Rows(string sql, params object?[] values)
-    {
-        using var cmd = Command(sql, values);
-        using var reader = cmd.ExecuteReader();
-        List<Dictionary<string, object?>> rows = [];
-        while (reader.Read())
-        {
-            var row = new Dictionary<string, object?>();
-            for (int i = 0; i < reader.FieldCount; i++)
-                row[reader.GetName(i)] = reader.IsDBNull(i) ? null : reader.GetValue(i);
-            rows.Add(row);
+            db.Accounts.Where(x => x.Active).ExecuteUpdate(s => s.SetProperty(x => x.Active, false));
+            if (account == null)
+            {
+                account = new Account(id ?? Id(), Email(address ?? "local@example.invalid"), true);
+                db.Add(account);
+                db.SaveChanges();
+            }
+            else db.Accounts.Where(x => x.MailboxId == account.MailboxId).ExecuteUpdate(s => s.SetProperty(x => x.Active, true));
         }
-        return rows;
+        MailboxId = db.MailboxId = account.MailboxId;
+        Address = account.Email;
+        db.Messages.Where(x => x.State == "Submitting").ExecuteUpdate(s => s.SetProperty(x => x.State, "Unknown"));
+        foreach (var job in db.Jobs.Where(x => x.Status == "Running").ToArray())
+        {
+            var delivery = db.Messages.SingleOrDefault(x => x.Id == job.Draft && x.Direction == "sent");
+            db.Jobs.Where(x => x.Id == job.Id).ExecuteUpdate(s => s.SetProperty(x => x.Status, delivery == null ? "Cancelled" : delivery.State)
+                .SetProperty(x => x.Result, "Interrupted. Review the conversation and delivery state.").SetProperty(x => x.Instruction, ""));
+        }
+        tx.Commit();
     }
+
+    public void Dispose() => current?.Dispose();
+
+    public T Use<T>(Func<DispatchDbContext, T> action)
+    {
+        if (current != null) return action(current);
+        using var db = factory.CreateDbContext();
+        db.MailboxId = MailboxId;
+        return action(db);
+    }
+
     public void Atomic(Action work)
     {
-        if (transaction != null) { work(); return; }
-        using var tx = db.BeginTransaction();
-        transaction = tx;
-        try { work(); tx.Commit(); }
-        finally { transaction = null; }
+        if (current != null) { work(); return; }
+        Use(db =>
+        {
+            using var tx = db.Database.BeginTransaction();
+            current = db;
+            try { work(); tx.Commit(); }
+            finally { current = null; }
+            return true;
+        });
     }
-    public T Get<T>(string key, T fallback) => Scalar("SELECT value FROM settings WHERE key=$0", key) is string data
-        ? JsonSerializer.Deserialize<T>(data, Json)! : fallback;
-    public void Set<T>(string key, T value) =>
-        Run("INSERT OR REPLACE INTO settings VALUES($0,$1)", key, JsonSerializer.Serialize(value, Json));
+
+    public void Insert<T>(T item) where T : class => Use(db =>
+    {
+        db.Add(item);
+        var count = db.SaveChanges();
+        db.ChangeTracker.Clear();
+        return count;
+    });
+
+    public T Get<T>(string key, T fallback) => Use(db => db.Settings.SingleOrDefault(s => s.Key == key)) is { } row
+        ? JsonSerializer.Deserialize<T>(row.Value, Json)! : fallback;
+    public void Set<T>(string key, T value)
+    {
+        var data = JsonSerializer.Serialize(value, Json);
+        if (Use(db => db.Settings.Where(s => s.Key == key).ExecuteUpdate(u => u.SetProperty(s => s.Value, data))) == 0)
+            Insert(new Setting(key, data));
+    }
     public void Log(string actor, string action, string detail, string? thread = null, string? task = null) =>
-        Run("INSERT INTO activity(at,actor,action,detail,thread,task) VALUES($0,$1,$2,$3,$4,$5)", Now, actor, action, detail, thread, task);
+        Insert(new Audit(Now, actor, action, detail, thread, task));
 }

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Reflection;
 using System.Text.Json;
 using Dispatch.Application;
+using Dispatch.Persistence;
 using Dispatch.Domain;
 using Dispatch.Security;
 using Microsoft.AspNetCore.DataProtection;
@@ -29,7 +30,12 @@ var keys = new DirectoryInfo(Path.Combine(root, "keys"));
 keys.Create();
 var protection = builder.Services.AddDataProtection().SetApplicationName("Unasserted.Dispatch.Mailbox").PersistKeysToFileSystem(keys);
 if (OperatingSystem.IsWindows()) protection.ProtectKeysWithDpapi();
-builder.Services.AddSingleton(sp => new Mailbox(root, sp.GetRequiredService<IDataProtectionProvider>(), address));
+var provider = builder.Configuration["Database:Provider"] ?? "SQLite";
+var connection = builder.Configuration["Database:ConnectionString"] ??
+    (provider.Equals("SQLite",StringComparison.OrdinalIgnoreCase) ? DatabaseSettings.Local(root).ConnectionString :
+    throw new InvalidOperationException("Database:ConnectionString required."));
+builder.Services.AddSingleton(sp => new Mailbox(root, sp.GetRequiredService<IDataProtectionProvider>(), address,
+    database: new DatabaseSettings(provider, connection)));
 builder.Services.AddSingleton<LocalAccess>();
 builder.Services.AddHostedService<MailboxWorker>();
 builder.Services.AddCors(o => o.AddDefaultPolicy(p => p.WithOrigins(uiOrigin).AllowAnyHeader().AllowAnyMethod().AllowCredentials()));

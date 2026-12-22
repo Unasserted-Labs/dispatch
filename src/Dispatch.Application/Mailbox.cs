@@ -1,7 +1,6 @@
 using System.Text.Json;
 using Dispatch.Domain;
 using Dispatch.Mail;
-using Dispatch.Persistence;
 using Microsoft.AspNetCore.DataProtection;
 using static Dispatch.Domain.Rules;
 
@@ -9,39 +8,23 @@ namespace Dispatch.Application;
 
 public sealed partial class Mailbox : IDisposable
 {
-    readonly string root, address;
+    readonly string address;
+    readonly DatabaseSettings database;
     readonly IDataProtectionProvider protection;
     string actor = "owner";
-    string Index => Path.Combine(root, "mailboxes.json");
-    record Entry(string MailboxId, string Email);
-    Entry[] Accounts() => File.Exists(Index) ? JsonSerializer.Deserialize<Entry[]>(File.ReadAllText(Index))! : [];
     readonly FileStream lease;
     readonly SemaphoreSlim gate = new(1, 1);
     DispatchStore db;
-    string Pointer => Path.Combine(root, "active");
-    public Mailbox(string root, IDataProtectionProvider protection, string address, Action<ProviderCatalog>? register = null)
+    public Mailbox(string root, IDataProtectionProvider protection, string address, Action<ProviderCatalog>? register = null, DatabaseSettings? database = null)
     {
-        this.root = root;
+        this.database = database ?? DatabaseSettings.Local(root);
         this.address = address;
         providers.RegisterBuiltins(() => Gmail);
         register?.Invoke(providers);
         this.protection = protection;
         lease = new(Path.Combine(root, "lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-        db = File.Exists(Pointer) ? new(root, File.ReadAllText(Pointer)) : Create("local@example.invalid");
+        db = new DispatchStore(this.database);
         Expire();
-    }
-    DispatchStore Create(string email)
-    {
-        var fresh = new DispatchStore(root, Id(), email);
-        File.WriteAllText(Index + ".new", JsonSerializer.Serialize(Accounts().Append(new Entry(fresh.MailboxId, fresh.Address))));
-        File.Move(Index + ".new", Index, true);
-        Select(fresh);
-        return fresh;
-    }
-    void Select(DispatchStore fresh)
-    {
-        File.WriteAllText(Pointer + ".new", fresh.MailboxId);
-        File.Move(Pointer + ".new", Pointer, true);
     }
     public void Dispose() { db.Dispose(); http.Dispose(); lease.Dispose(); gate.Dispose(); }
 
@@ -67,11 +50,9 @@ public sealed partial class Mailbox : IDisposable
                 {
                     var id = Required(input, "mailboxId");
                     if (id == db.MailboxId) return Status();
-                    var selected = new DispatchStore(root, id);
-                    Select(selected);
-                    db = selected;
+                    db = new DispatchStore(database, id);
                 }
-                else db = Create(Email(Required(input, "email")));
+                else db = new DispatchStore(database, Id(), Email(Required(input, "email")));
                 old.Dispose();
                 chat = null; gmail = null;
                 nextPoll = 0;
@@ -145,7 +126,7 @@ public sealed partial class Mailbox : IDisposable
         days = Days,
         sync = db.Get("sync", "Not synced"),
         lastSync = db.Get("lastSync", 0L),
-        mailboxes = caller == null ? Accounts() : []
+        mailboxes = caller == null ? db.Use(c => c.Accounts.OrderBy(a => a.Email).Select(a => new { a.MailboxId, a.Email }).ToArray()) : []
     };
     object CaptureInbound(JsonElement input)
     {
@@ -159,27 +140,27 @@ public sealed partial class Mailbox : IDisposable
     }
     string? Import(Letter letter)
     {
-        if (db.Scalar("SELECT 1 FROM messages WHERE external=$0", letter.External) != null) return null;
+        if (db.Use(c => c.Messages.Any(m => m.External == letter.External))) return null;
         var outbound = letter.Outbound || letter.From.Equals(db.Address, StringComparison.OrdinalIgnoreCase);
         var peer = outbound ? letter.To : letter.From;
-        if (letter.MessageId.Length > 0 && db.Scalar("SELECT id FROM messages WHERE mid=$0 AND sender=$1 AND recipient=$2 AND direction=$3", letter.MessageId, letter.From, letter.To, outbound ? "sent" : "inbox") is string match)
+        var direction = outbound ? "sent" : "inbox";
+        if (letter.MessageId.Length > 0 && db.Use(c => c.Messages.FirstOrDefault(m => m.Mid == letter.MessageId &&
+            m.Sender == letter.From && m.Recipient == letter.To && m.Direction == direction)) is { } match)
         {
-            if (letter.Outbound && db.Run("UPDATE messages SET state='Accepted' WHERE id=$0 AND state='Unknown'", match) > 0)
+            if (letter.Outbound && match.State == "Unknown")
             {
-                db.Run("UPDATE jobs SET status='Accepted',result='Confirmed in Sent' WHERE draft=$0 AND status='Unknown'", match);
-                db.Log("mail", "reconciliation", "Confirmed in Sent", db.Scalar("SELECT thread FROM messages WHERE id=$0", match) as string);
+                db.Use(c => c.Messages.Where(m => m.Id == match.Id).ExecuteUpdate(u => u.SetProperty(m => m.State, "Accepted")));
+                db.Use(c => c.Jobs.Where(j => j.Draft == match.Id && j.Status == "Unknown").ExecuteUpdate(u => u.SetProperty(j => j.Status, "Accepted").SetProperty(j => j.Result, "Confirmed in Sent")));
+                db.Log("mail", "reconciliation", "Confirmed in Sent", match.Thread);
             }
             return null;
         }
-        var thread = db.Scalar("""
-            SELECT thread FROM messages WHERE ((native=$0 AND native<>'') OR (mid=$1 AND mid<>''))
-            AND (sender=$2 OR recipient=$2) LIMIT 1
-            """, letter.NativeThread, letter.InReplyTo, peer) as string ?? Id();
+        var thread = db.Use(c => c.Messages.Where(m => ((letter.NativeThread != null && letter.NativeThread != "" && m.Native == letter.NativeThread) ||
+            (letter.InReplyTo != null && letter.InReplyTo != "" && m.Mid == letter.InReplyTo)) && (m.Sender == peer || m.Recipient == peer))
+            .OrderByDescending(m => m.At).Select(m => m.Thread).FirstOrDefault()) ?? Id();
         var messageId = Id();
-        db.Run("""
-            INSERT INTO messages VALUES($0,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,NULL,$13,'mail',NULL)
-            """, messageId, thread, letter.External, letter.MessageId, letter.NativeThread, letter.From, letter.To, letter.Subject,
-            letter.Body, letter.At, outbound ? "sent" : "inbox", letter.Safe && !outbound, outbound ? "Sent" : "Received", Now);
+        db.Insert(new MailItem(messageId, thread, letter.External, letter.MessageId, letter.NativeThread, letter.From, letter.To,
+            letter.Subject, letter.Body, letter.At, direction, letter.Safe && !outbound, outbound ? "Sent" : "Received", null, Now, "mail", null));
         if (letter.Bounce is { Length: > 0 } bounce) SetBlock(bounce, true);
         if (!outbound && System.Text.RegularExpressions.Regex.IsMatch(letter.Body, @"(?i)\b(unsubscribe|opt[ -]?out|stop (?:emailing|sending|contacting)|do not (?:email|contact)|remove me)\b|^\s*stop\s*$"))
             SetBlock(peer, true);
@@ -191,19 +172,35 @@ public sealed partial class Mailbox : IDisposable
     {
         var query = Text(input, "query", 200);
         var filter = Text(input, "filter", 32, "all");
-        return db.Rows("""
-            WITH matches AS (SELECT thread,max(at) AS latest FROM messages
-              WHERE ($0='all' OR direction=$0 OR ($0='attention' AND (state IN ('Unknown','Failed') OR thread IN (SELECT thread FROM jobs WHERE status='Decision'))))
-              AND instr(lower(sender||' '||recipient||' '||subject||' '||body),lower($1))>0 GROUP BY thread)
-            SELECT m.thread,m.sender,m.recipient,m.subject,substr(m.body,1,150) AS preview,m.at,m.direction,m.state,
-             (SELECT count(*) FROM messages WHERE thread=m.thread AND state IN ('Draft','Unknown','Failed','Decision'))  + (SELECT count(*) FROM jobs WHERE thread=m.thread AND status IN ('Queued','Running','Decision')) AS pending
-            FROM messages m JOIN matches t ON t.thread=m.thread
-            WHERE m.rowid=(SELECT rowid FROM messages WHERE thread=t.thread ORDER BY at DESC,rowid DESC LIMIT 1)
-            ORDER BY m.at DESC,m.rowid DESC LIMIT 25 OFFSET $2
-            """, filter, query, Offset(input));
+        var offset = Offset(input);
+        return db.Use(c =>
+        {
+            var matches = c.Messages.Where(m => filter == "all" || m.Direction == filter ||
+                (filter == "attention" && (m.State == "Unknown" || m.State == "Failed" ||
+                    c.Jobs.Any(j => j.Thread == m.Thread && j.Status == "Decision"))));
+            if (query.Length > 0) matches = matches.Where(m => (m.Sender + " " + m.Recipient + " " + m.Subject + " " + m.Body).ToLower().Contains(query.ToLower()));
+            return c.Messages.Where(m => matches.Any(x => x.Thread == m.Thread) &&
+                !c.Messages.Any(x => x.Thread == m.Thread && (x.At > m.At || (x.At == m.At && EF.Property<long>(x, "Sequence") > EF.Property<long>(m, "Sequence")))))
+                .OrderByDescending(m => m.At).ThenByDescending(m => EF.Property<long>(m, "Sequence")).Skip(offset).Take(25)
+                .Select(m => new
+                {
+                    m.Thread,
+                    m.Sender,
+                    m.Recipient,
+                    m.Subject,
+                    preview = m.Body.Substring(0, 150),
+                    m.At,
+                    m.Direction,
+                    m.State,
+                    pending = c.Messages.Count(x => x.Thread == m.Thread && (x.State == "Draft" || x.State == "Unknown" || x.State == "Failed")) +
+                    c.Jobs.Count(j => j.Thread == m.Thread && (j.Status == "Queued" || j.Status == "Running" || j.Status == "Decision"))
+                }).ToArray();
+        });
     }
-    object Thread(JsonElement input) => db.Rows("""
-        SELECT id,thread,sender,recipient,subject,body,at,direction,state FROM messages
-        WHERE thread=$0 ORDER BY at DESC,rowid DESC LIMIT 10 OFFSET $1
-        """, Required(input, "thread"), Offset(input));
+    object Thread(JsonElement input)
+    {
+        var thread = Required(input, "thread");
+        return db.Use(c => c.Messages.Where(m => m.Thread == thread).OrderByDescending(m => m.At).ThenByDescending(m => EF.Property<long>(m, "Sequence"))
+            .Skip(Offset(input)).Take(10).Select(m => new { m.Id, m.Thread, m.Sender, m.Recipient, m.Subject, m.Body, m.At, m.Direction, m.State, m.Author }).ToArray());
+    }
 }

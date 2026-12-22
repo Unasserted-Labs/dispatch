@@ -54,9 +54,9 @@ public sealed partial class Mailbox
         {
             db.Set("agent", next);
             if (op is "pause_agent" or "resume_agent")
-                db.Run("UPDATE jobs SET version=$0 WHERE status IN ('Queued','Running')", next.Version);
+                db.Use(c => c.Jobs.Where(x => x.Status == "Queued" || x.Status == "Running").ExecuteUpdate(u => u.SetProperty(x => x.Version, next.Version)));
             else
-                db.Run("UPDATE jobs SET status='Cancelled',result='Configuration changed' WHERE status IN ('Queued','Running')");
+                db.Use(c => c.Jobs.Where(x => x.Status == "Queued" || x.Status == "Running").ExecuteUpdate(u => u.SetProperty(x => x.Status, "Cancelled").SetProperty(x => x.Result, "Configuration changed").SetProperty(x => x.Instruction, "")));
             db.Log(actor, op, $"Agent version {next.Version}");
         });
         return next;

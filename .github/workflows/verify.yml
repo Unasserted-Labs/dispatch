@@ -99,3 +99,25 @@ jobs:
             tests/Dispatch.Browser/test-results/
             tests/Dispatch.Browser/playwright-report/
           if-no-files-found: ignore
+
+  postgres:
+    name: PostgreSQL mailbox contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: dispatch-test
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet build src/Dispatch.Api -c Release
+      - run: python tests/verify.py
+        env:
+          DISPATCH_TEST_POSTGRES: Host=127.0.0.1;Username=postgres;Password=dispatch-test

@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
@@ -93,7 +94,7 @@ public sealed partial class GmailSession(DispatchStore store, IDataProtectionPro
     public void Disconnect()
     {
         pending = null;
-        store.Run("DELETE FROM settings WHERE key=$0", Key);
+        store.Use(c=>c.Settings.Where(x=>x.Key==Key).ExecuteDelete());
     }
 
     async Task<Credentials> Exchange(string client, string secret, bool send, Dictionary<string, string> fields,

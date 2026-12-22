@@ -1,4 +1,3 @@
-using Dispatch.Domain;
 using System.Text.Json;
 using static Dispatch.Domain.Rules;
 
@@ -6,36 +5,30 @@ namespace Dispatch.Application;
 
 public sealed partial class Mailbox
 {
-    object Contacts(JsonElement input) => db.Rows("""
-        SELECT email, name, tags, notes, EXISTS(SELECT 1 FROM blocked b WHERE b.email=c.email) AS blocked
-        FROM contacts c WHERE instr(lower(name||' '||email||' '||tags||' '||notes),lower($0))>0
-        ORDER BY name,email LIMIT 25 OFFSET $1
-        """, Text(input, "query", 200), Offset(input)).Select(row => new
+    object Contacts(JsonElement input)
     {
-        email = row["email"],
-        name = row["name"],
-        notes = row["notes"],
-        tags = JsonSerializer.Deserialize<string[]>((string)row["tags"]!),
-        blocked = (long)row["blocked"]! != 0
-    }).ToArray();
-
+        var query = Text(input, "query", 200).ToLowerInvariant();
+        return db.Use(c => c.Contacts.Where(x => (x.Name + " " + x.Email + " " + x.Tags + " " + x.Notes).ToLower().Contains(query))
+            .OrderBy(x => x.Name).ThenBy(x => x.Email).Skip(Offset(input)).Take(25)
+            .Select(x => new { x.Email, x.Name, x.Notes, x.Tags, blocked = c.Blocked.Any(b => b.Email == x.Email) }).ToArray())
+            .Select(x => new { x.Email, x.Name, x.Notes, tags = JsonSerializer.Deserialize<string[]>(x.Tags), x.blocked }).ToArray();
+    }
     object SaveContact(JsonElement input)
     {
         var email = Email(Required(input, "email"));
         db.Atomic(() =>
         {
-            db.Run("INSERT OR REPLACE INTO contacts VALUES($0,$1,$2,$3)", email, Text(input, "name", 120),
-                JsonSerializer.Serialize(Strings(input, "tags")), Text(input, "notes", 4000));
+            db.Use(c => c.Contacts.Where(x => x.Email == email).ExecuteDelete());
+            db.Insert(new Contact(email, Text(input, "name", 120), JsonSerializer.Serialize(Strings(input, "tags")), Text(input, "notes", 4000)));
             db.Log(actor, "contact", "Saved address book entry");
         });
         return new { email, blocked = Blocked(email) };
     }
-
-    bool Blocked(string email) => db.Scalar("SELECT 1 FROM blocked WHERE email=$0", email) != null;
+    bool Blocked(string email) => db.Use(c => c.Blocked.Any(b => b.Email == email));
     void SetBlock(string email, bool blocked)
     {
-        if (blocked) db.Run("INSERT OR IGNORE INTO blocked VALUES($0)", email);
-        else db.Run("DELETE FROM blocked WHERE email=$0", email);
+        if (blocked) { if (!Blocked(email)) db.Insert(new BlockedAddress(email)); }
+        else db.Use(c => c.Blocked.Where(x => x.Email == email).ExecuteDelete());
         db.Log(actor, "restriction", blocked ? "Recipient blocked" : "Owner removed restriction");
     }
     object Block(JsonElement input)
@@ -43,9 +36,10 @@ public sealed partial class Mailbox
         SetBlock(Email(Required(input, "email")), Flag(input, "blocked", true));
         return new { updated = true };
     }
-
-    object Activity(JsonElement input) => db.Rows("""
-        SELECT * FROM activity WHERE instr(lower(actor||' '||action||' '||detail),lower($0))>0
-        ORDER BY id DESC LIMIT 25 OFFSET $1
-        """, Text(input, "query", 200), Offset(input));
+    object Activity(JsonElement input)
+    {
+        var query = Text(input, "query", 200).ToLowerInvariant();
+        return db.Use(c => c.Activity.Where(x => (x.Actor + " " + x.Action + " " + x.Detail).ToLower().Contains(query))
+            .OrderByDescending(x => x.Id).Skip(Offset(input)).Take(25).ToArray());
+    }
 }
