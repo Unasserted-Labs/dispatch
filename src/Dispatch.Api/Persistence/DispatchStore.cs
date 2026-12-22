@@ -30,14 +30,16 @@ public sealed class DispatchStore : IDisposable
               id TEXT PRIMARY KEY, thread TEXT NOT NULL, external TEXT NOT NULL UNIQUE, mid TEXT,
               native TEXT, sender TEXT NOT NULL, recipient TEXT NOT NULL, subject TEXT NOT NULL, body TEXT NOT NULL,
               at INTEGER NOT NULL, direction TEXT NOT NULL, safe INTEGER NOT NULL, state TEXT NOT NULL,
-              reference TEXT, imported INTEGER NOT NULL);
+              reference TEXT, imported INTEGER NOT NULL, author TEXT NOT NULL DEFAULT 'mail', parent TEXT);
             CREATE INDEX IF NOT EXISTS chronology ON messages(thread,at DESC);
             CREATE INDEX IF NOT EXISTS rfc ON messages(mid);
             CREATE INDEX IF NOT EXISTS nativeThreads ON messages(native);
+            CREATE TABLE IF NOT EXISTS blocked(email TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS contacts(email TEXT PRIMARY KEY,name TEXT,tags TEXT,notes TEXT);
             CREATE TABLE IF NOT EXISTS activity(id INTEGER PRIMARY KEY, at INTEGER, actor TEXT, action TEXT, detail TEXT, thread TEXT, task TEXT);
             """);
         if (address != null) Set("address", Email(address));
+        Run("UPDATE messages SET state='Unknown' WHERE state='Submitting'");
         Address = Get("address", "");
     }
     public void Dispose() => db.Dispose();

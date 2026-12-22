@@ -10,7 +10,6 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@unasserted/ui": "file:../../packages/ui",
     "lucide-react": "0.468.0",
     "react": "19.2.1",
     "react-dom": "19.2.1"

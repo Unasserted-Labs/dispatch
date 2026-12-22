@@ -5,7 +5,6 @@ using System.Text.Json;
 using Dispatch.Application;
 using Dispatch.Domain;
 
-using Dispatch.Mail;
 
 using Dispatch.Security;
 using Microsoft.AspNetCore.DataProtection;
@@ -21,6 +20,9 @@ var port = builder.Configuration.GetValue("Dispatch:Port", 5288);
 if (port is < 1024 or > 65535) throw new InvalidOperationException("Choose a local port between 1024 and 65535.");
 var address = $"http://127.0.0.1:{port}";
 var uiOrigin = builder.Configuration["Dispatch:UiOrigin"] ?? address;
+if (!Uri.TryCreate(uiOrigin,UriKind.Absolute,out var ui) || ui.Host != "127.0.0.1" || ui.Scheme != "http" ||
+    ui.UserInfo.Length > 0 || uiOrigin != ui.GetLeftPart(UriPartial.Authority))
+    throw new InvalidOperationException("Use a loopback HTTP UI origin on 127.0.0.1.");
 builder.WebHost.UseUrls(address).ConfigureKestrel(o => o.Limits.MaxRequestBodySize = 1024 * 1024);
 var basePath = builder.Configuration["Dispatch:DataDirectory"] ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Unasserted");
 var root = Path.GetFullPath(Path.Combine(basePath,"DispatchMailboxV1"));
@@ -59,6 +61,7 @@ app.Use(async (ctx, next) => {
         await next();
     }
     catch (DomainError error) { ctx.Response.StatusCode = error.Status; await ctx.Response.WriteAsJsonAsync(new { error = error.Message }); }
+    catch (BadHttpRequestException error) { ctx.Response.StatusCode = error.StatusCode; await ctx.Response.WriteAsJsonAsync(new {error = "Invalid request."}); }
     catch (JsonException) { ctx.Response.StatusCode = 400; await ctx.Response.WriteAsJsonAsync(new { error = "Invalid JSON request." }); }
     catch (Exception error) when (!ctx.Response.HasStarted) {
         app.Logger.LogError("Request failed ({Kind}). Sensitive request content was not logged.", error.GetType().Name);

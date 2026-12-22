@@ -40,10 +40,10 @@ export async function api<T>(
   return data as T;
 }
 export const action = <T>(
-  workspaceId: string,
+  mailboxId: string | undefined,
   operation: string,
   input: unknown = {},
-) => api<T>("/api/action", "POST", { workspaceId, operation, input });
+) => api<T>("/api/action", "POST", { mailboxId, operation, input });
 let pairing: Promise<unknown> | undefined;
 export function pairBrowser() {
   if (!pairing) {

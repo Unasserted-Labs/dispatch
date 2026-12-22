@@ -1,96 +1,4 @@
-import { cloneElement, isValidElement, useEffect, useId, useRef } from "react";
-import type { ButtonHTMLAttributes, ReactElement, ReactNode } from "react";
-
-/** Thin React bindings for ATLAS's button, field, badge and dialog markup. */
-export function Button({
-  variant = "secondary",
-  className = "",
-  type = "button",
-  ...props
-}: ButtonHTMLAttributes<HTMLButtonElement> & {
-  variant?: "primary" | "secondary" | "ghost" | "danger";
-}) {
-  const appearance =
-    variant === "ghost"
-      ? "subtle-button"
-      : variant === "danger"
-        ? "secondary danger"
-        : variant;
-  return (
-    <button
-      {...props}
-      type={type}
-      className={`button ${appearance} ${className}`}
-    />
-  );
-}
-export function Badge({
-  children,
-  tone = "neutral",
-}: {
-  children: ReactNode;
-  tone?: "neutral" | "good" | "warning";
-}) {
-  return <span className={`outline-pill badge ${tone}`}>{children}</span>;
-}
-export function Field({
-  label,
-  hint,
-  children,
-  className = "",
-}: {
-  label: string;
-  hint?: ReactNode;
-  children: ReactNode;
-  className?: string;
-}) {
-  const generatedId = useId();
-  const element = isValidElement(children)
-    ? (children as ReactElement<{ id?: string; "aria-describedby"?: string }>)
-    : null;
-  const id = element?.props.id || generatedId;
-  const describedBy =
-    [element?.props["aria-describedby"], hint ? `${id}-hint` : ""]
-      .filter(Boolean)
-      .join(" ") || undefined;
-  return (
-    <div className={`field ${className}`}>
-      <label className="field-label" htmlFor={id}>
-        {label}
-      </label>
-      {element
-        ? cloneElement(element, { id, "aria-describedby": describedBy })
-        : children}
-      {hint && (
-        <small className="field-hint" id={`${id}-hint`}>
-          {hint}
-        </small>
-      )}
-    </div>
-  );
-}
-export function EmptyState({
-  icon,
-  title,
-  children,
-  action,
-}: {
-  icon?: ReactNode;
-  title: string;
-  children: ReactNode;
-  action?: ReactNode;
-}) {
-  return (
-    <div className="empty-state">
-      {icon}
-      <h3>{title}</h3>
-      <p>{children}</p>
-      {action}
-    </div>
-  );
-}
-
-/** Extracted from ATLAS Dialogs.tsx (0460382); unique IDs allow nested dialogs. */
+import { useEffect, useId, useRef, type ReactNode } from "react";
 export function Modal({
   title,
   description,
@@ -126,10 +34,9 @@ export function Modal({
       // Only the topmost mounted dialog owns Escape and the focus loop.
       if (
         document
-          .querySelectorAll("[data-workspace-dialog]")
-          ?.item(
-            document.querySelectorAll("[data-workspace-dialog]").length - 1,
-          ) !== panel.current
+          .querySelectorAll("[data-dialog]")
+          ?.item(document.querySelectorAll("[data-dialog]").length - 1) !==
+        panel.current
       )
         return;
       if (event.key === "Escape") {
@@ -179,7 +86,7 @@ export function Modal({
         className={`modal ${wide ? "wide" : ""}`}
         ref={panel}
         role="dialog"
-        data-workspace-dialog
+        data-dialog
         aria-modal="true"
         aria-labelledby={id}
         tabIndex={-1}
