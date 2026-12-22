@@ -4,6 +4,7 @@ import { action } from "./api";
 
 export type Page = "Inbox" | "Contacts" | "Agent" | "Activity" | "Settings";
 export type Route = {
+  setupMailbox?: string;
   page: Page;
   compose?: boolean;
   thread?: string;

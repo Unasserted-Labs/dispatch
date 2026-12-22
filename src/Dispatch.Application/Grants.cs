@@ -54,9 +54,9 @@ public sealed partial class Mailbox
     {
         db.MailboxId,
         scopes = caller?.Scopes ?? Scopes,
-        canSync = Reader != "none" && (Reader != "gmail" || Gmail.Connected),
+        canSync = Reader != "none",
         canDraft = Can("save_draft"),
-        canSubmit = Can("submit_draft") && !Paused && (!Live || (Sender != "none" && (Sender != "gmail" || Gmail.CanSend))),
+        canSubmit = Can("submit_draft") && !Paused && (!Live || Sender != "none"),
         canConfigure = Can("update_instructions"),
         canDelegate = Can("assign_task") && Running,
         runner = Running ? "available" : "disconnected or paused",

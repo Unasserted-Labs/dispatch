@@ -192,7 +192,7 @@ def exercise(root, peers, cert, folders, sends):
         app.call("configure_mail", reader="imap", sender="none", imap=imap)
         app.call("test_mail")
         app.call("set_delivery", live=True, confirm=OWNER, expected=403)
-        app.call("configure_mail", reader="imap", sender="smtp", imap=imap, smtp=smtp)
+        app.call("configure_mail", verify=True, reader="imap", sender="smtp", imap=imap, smtp=smtp)
         assert not app.call("get_status")["live"]
         assert PASSWORD not in str(app.call("get_status"))
         app.call("test_mail")

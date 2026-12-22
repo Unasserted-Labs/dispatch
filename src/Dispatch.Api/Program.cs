@@ -158,14 +158,11 @@ static async Task RunHost(string[] args)
         else access.Owner(ctx.Request);
         return Results.Json(await mailbox.Execute(body, null, ct, ctx.Response));
     });
-    foreach (var route in new[] { "/auth/callback", "/auth/gmail" })
+    app.MapGet("/auth/callback", async (HttpContext ctx, Mailbox mailbox, CancellationToken ct) =>
     {
-        app.MapGet(route, async (HttpContext ctx, Mailbox mailbox, CancellationToken ct) =>
-        {
-            await mailbox.CompleteOAuth(ctx.Request, route == "/auth/gmail", ct);
-            return Results.Redirect(uiOrigin);
-        });
-    }
+        await mailbox.CompleteOAuth(ctx.Request, ct);
+        return Results.Redirect(uiOrigin);
+    });
     app.MapPost("/agent/action", async (JsonElement body, HttpContext ctx, Mailbox mailbox, CancellationToken ct) =>
         Results.Json(await mailbox.Execute(body, ctx.Request.Headers.Authorization.ToString(), ct)));
     // The standalone executable embeds the same React app. Development uses Vite; no second backend exists.

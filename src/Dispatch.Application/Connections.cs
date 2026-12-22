@@ -21,6 +21,18 @@ public sealed partial class Mailbox
         providers.Get(kind, provider).Setup == "server" ? Load<MailServer>("server-" + kind) : null);
     IMailReader GetReader() => providers.Readers[providers.Get("reader", Reader).Id](Connection("reader", Reader));
     IMailSender GetSender() => providers.Senders[providers.Get("sender", Sender).Id](Connection("sender", Sender));
+    // Migrate only the active mailbox, including when an older account is selected.
+    void RetireGoogleConnection()
+    {
+        if (Reader != "gmail" && Sender != "gmail") return;
+        db.Atomic(() =>
+        {
+            db.Use(c => c.Settings.Where(x => x.Key == "gmail-auth").ExecuteDelete());
+            ClearMailSettings();
+            ApplyMail("none", "none");
+            db.Log("owner", "mail", "Gmail API retired. Reconnect with an app password in Settings.");
+        });
+    }
     void ClearMailSettings() =>
         db.Use(c => c.Settings.Where(x => x.Key == "server-reader" || x.Key == "server-sender" || x.Key == "checkpoint" || x.Key == "lastSync" || x.Key == "sentVisible").ExecuteDelete());
     void ApplyMail(string reader, string sender)
@@ -33,6 +45,37 @@ public sealed partial class Mailbox
         db.Set("live", false);
         nextPoll = Now + 60000;
         db.Log(actor, "mail", "Connections changed. Local capture enabled.");
+    }
+    // Test the proposed credentials before touching a working account or its grants.
+    async Task<object> ConnectMail(JsonElement input, CancellationToken ct)
+    {
+        if (Flag(input, "verify"))
+        {
+            if (db.Address == "local@example.invalid" || Required(input, "reader") != "imap" || Required(input, "sender") != "smtp")
+                throw new DomainError("Choose a mailbox with IMAP and SMTP.");
+            using var timer = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timer.CancelAfter(TimeSpan.FromSeconds(30));
+            var stage = "IMAP";
+            try
+            {
+                await new ImapReader(ParseServer(input, "imap", "reader"), db.Address).Identify(timer.Token);
+                stage = "SMTP";
+                await new SmtpSender(ParseServer(input, "smtp", "sender"), db.Address).Validate(db.Address, timer.Token);
+            }
+            catch (Exception ex) when (ex is not DomainError)
+            {
+                throw new DomainError($"{stage} login failed. Check the address, app password and network. Nothing changed.", 502);
+            }
+        }
+        return ConfigureMail(input);
+    }
+    static MailServer ParseServer(JsonElement input, string key, string kind)
+    {
+        if (!input.TryGetProperty(key, out var raw)) throw new DomainError($"Configure {key} first.");
+        var server = new MailServer(Required(raw, "host", 255), Number(raw, "port", 1, 65535, kind == "reader" ? 993 : 465),
+            Required(raw, "username", 255), Required(raw, "password", 4096), Text(raw, "sentFolder", 200, "Sent"));
+        server.Check();
+        return server;
     }
     object ConfigureMail(JsonElement input)
     {
@@ -48,13 +91,8 @@ public sealed partial class Mailbox
                 var spec = providers.Get(kind, key);
                 if (spec.Setup == "local") continue;
                 if (spec.Setup != "server") throw new DomainError("Use the dedicated provider setup.", 409);
-                if (!input.TryGetProperty(key, out var raw)) throw new DomainError($"Configure {key} first.");
-                var server = new MailServer(Required(raw, "host", 255), Number(raw, "port", 1, 65535, kind == "reader" ? 993 : 465),
-                    Required(raw, "username", 255), Required(raw, "password", 4096), Text(raw, "sentFolder", 200, "Sent"));
-                server.Check();
-                Secret("server-" + kind, server);
+                Secret("server-" + kind, ParseServer(input, key, kind));
             }
-            if (Reader == "gmail" || gmail != null) Gmail.Disconnect();
             ApplyMail(reader, sender);
         });
         return Status();
@@ -62,7 +100,7 @@ public sealed partial class Mailbox
     object Delivery(JsonElement input)
     {
         var live = Flag(input, "live");
-        if (live && (Sender == "none" || (Sender == "gmail" && !Gmail.CanSend) || Text(input, "confirm") != db.Address))
+        if (live && (Sender == "none" || Text(input, "confirm") != db.Address))
             throw new DomainError("Connect a sender and confirm this account address.", 403);
         if (live != Live) SaveConfig("delivery changed", Config with { AutoSend = false });
         db.Set("live", live);

@@ -19,11 +19,12 @@ public sealed partial class Mailbox : IDisposable
     {
         this.database = database ?? DatabaseSettings.Local(root);
         this.address = address;
-        providers.RegisterBuiltins(() => Gmail);
+        providers.RegisterBuiltins();
         register?.Invoke(providers);
         this.protection = protection;
         lease = new(Path.Combine(root, "lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         db = new DispatchStore(this.database);
+        RetireGoogleConnection();
         Expire();
     }
     public void Dispose() { db.Dispose(); http.Dispose(); lease.Dispose(); gate.Dispose(); }
@@ -54,8 +55,9 @@ public sealed partial class Mailbox : IDisposable
                 }
                 else db = new DispatchStore(database, Id(), Email(Required(input, "email")));
                 old.Dispose();
-                chat = null; gmail = null;
+                chat = null;
                 nextPoll = 0;
+                RetireGoogleConnection();
                 Expire();
                 return Status();
             }
@@ -71,8 +73,6 @@ public sealed partial class Mailbox : IDisposable
                 "get_agent_config" => Config,
                 "update_instructions" or "set_schedule" or "pause_agent" or "resume_agent" => ChangeConfig(op, input),
                 "get_providers" => ProviderStatus(),
-                "gmail_start" => BeginGmail(response!, input),
-                "gmail_disconnect" => ConfigureMail(JsonSerializer.SerializeToElement(new { reader = "none", sender = "none" })),
                 "chatgpt_start" => Chat.Begin(response!, Flag(input, "switchAccount")),
                 "chatgpt_disconnect" => await DisconnectChat(ct),
                 "chatgpt_models" => await Chat.Models(ct),
@@ -94,7 +94,7 @@ public sealed partial class Mailbox : IDisposable
                 "save_draft" => Draft(input),
                 "discard_draft" => Discard(input),
                 "submit_draft" => await Submit(Required(input, "id"), false, ct, caller != null ? Live : Flag(input, "live")),
-                "configure_mail" => ConfigureMail(input),
+                "configure_mail" => await ConnectMail(input, ct),
                 "set_delivery" => Delivery(input),
                 "set_pause" => Pause(input),
                 "set_retention" => Retention(input),

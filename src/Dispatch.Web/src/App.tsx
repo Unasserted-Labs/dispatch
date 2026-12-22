@@ -251,12 +251,14 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [notice]);
   const id = status?.mailboxId;
+  const created = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (id) void desktopMounted()?.catch(report);
   }, [id, report]);
   useEffect(() => {
     if (!id) return;
-    setRoute({ page: returningPage() });
+    setRoute(created.current === id ? { page: "Settings", setupMailbox: id } : { page: returningPage() });
+    created.current = undefined;
     setFind(false);
   }, [id]);
   async function run<T>(
@@ -270,6 +272,7 @@ export default function App() {
     setNotice(undefined);
     try {
       const result = await action<T>(id, op, input);
+      if (op === "create_mailbox") created.current = (result as { mailboxId: string }).mailboxId;
       if (message) notify(message);
       await refresh().catch(report);
       return result;

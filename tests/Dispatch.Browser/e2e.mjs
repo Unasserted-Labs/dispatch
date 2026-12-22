@@ -297,6 +297,20 @@ try {
       name + " overflow",
     );
   }
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await click("Add mailbox");
+  await dialog().getByLabel("Mailbox address").fill("setup@example.org");
+  await click("Continue to providers");
+  for (const provider of ["Gmail", "Yahoo"]) {
+    await click(provider);
+    await dialog().locator('input[name="appPassword"][type="password"]').waitFor();
+    await dialog().getByText("Test and connect").waitFor();
+    await click("Back");
+  }
+  await click("Custom IMAP / SMTP");
+  await dialog().getByLabel("Read mail").selectOption("imap");
+  await dialog().getByLabel("Send mail").selectOption("smtp");
+  assert.equal(await dialog().locator('input[type="password"]').count(), 2);
   assert.deepEqual(errors, []);
   console.log(
     "PASS owner pairing, Inbox, reply, capture, contacts, global search, activity links and mobile navigation",

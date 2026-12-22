@@ -26,6 +26,15 @@ public sealed class ImapReader(MailServer server, string identity) : IMailReader
         catch { client.Dispose(); throw; }
     }
 
+    Task<IMailFolder> SentFolder(ImapClient client, CancellationToken ct)
+    {
+        if (server.SentFolder == "[Gmail]/Sent Mail" &&
+            (client.Capabilities & (ImapCapabilities.SpecialUse | ImapCapabilities.XList)) != 0 &&
+            client.GetFolder(SpecialFolder.Sent) is { } sent)
+            return Task.FromResult(sent);
+        return client.GetFolderAsync(server.SentFolder, ct);
+    }
+
     public async Task<string> Identify(CancellationToken ct)
     {
         using var client = await Connect(ct);
@@ -47,7 +56,7 @@ public sealed class ImapReader(MailServer server, string identity) : IMailReader
         {
             try
             {
-                var folder = await client.GetFolderAsync(server.SentFolder, ct);
+                var folder = await SentFolder(client, ct);
                 var outbound = new List<Letter>();
                 var page = await Page(folder, true, sent, outbound, ct);
                 messages.AddRange(outbound);
@@ -122,7 +131,7 @@ public sealed class ImapReader(MailServer server, string identity) : IMailReader
             return null;
         using var client = await Connect(ct);
         bool sent = parts[1] == "sent";
-        var folder = sent ? await client.GetFolderAsync(server.SentFolder, ct) : client.Inbox;
+        var folder = sent ? await SentFolder(client, ct) : client.Inbox;
         await folder.OpenAsync(FolderAccess.ReadOnly, ct);
         if (folder.UidValidity != validity) return null;
         var items = await folder.FetchAsync(new[] { new UniqueId(uid) }, MessageSummaryItems.UniqueId | MessageSummaryItems.Size, ct);
