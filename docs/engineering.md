@@ -42,7 +42,13 @@ To verify, run the Vite production build, embed it in the Release API with -p:Di
 
 ## 7. Desktop
 
-Packaged Dispatch starts the host and opens Photino. Use --browser for the system browser or --no-browser for a local headless owner process. The tray menu opens the inbox, opens /focus/review for the most recent pending conversation, or quits the host. Alerts contain no sender or content. Opening a window issues a fresh one-minute pairing secret on a private stdin pipe. Closing a window leaves ASP.NET and mail processing alive. The native bridge recognizes only expand and close. Use the browser for OAuth if a provider disallows embedded sign-in.
+The host owns ASP.NET Core, mailbox processing and a FRAME tray. A desktop launch opens the full inbox. Use `--background` to start with just the tray, `--browser` for the system browser or `--no-browser` for a local headless process. The tray opens Inbox, opens `/focus/review` in a small window or quits the host. Notifications contain no sender or message text. The host keeps working after the last window closes. Quit from the tray to stop all children and release the port.
+
+Each window runs its own FRAME loop in a child. The parent gives it a one-minute pairing capability on private standard input and keeps the pipe open. EOF signals shutdown, including after an owner crash. Opening a window costs another process, but closing it releases the WebView as well as its native caches. Separate processes also keep GTK's tray and WebView event loops independent.
+
+The embedded UI and `/frame.js` come from the same loopback listener. The bridge accepts only `mounted`, `expand` and `close`. The first acknowledges an authenticated React render. Expanding resizes the original window before React changes routes. The WebView cannot navigate to an arbitrary host. The only external popup destination is the exact ChatGPT usage page. OAuth starts and finishes in the same paired browser because the callback checks an HTTP-only state cookie. Use the private `DispatchMailboxV1/owner-launch.txt` link on this computer. The app removes that file on pairing. No bridge command reads cookies or provider credentials.
+
+On Windows the SDK creates a GUI apphost, `DispatchDesktop.exe`, and a console apphost, `Dispatch.exe`, for the same self-contained application directory. The former also handles `--background` without a terminal. The latter retains interactive CLI and redirected MCP stdio. Generated grants point to the console executable.
 
 Windows requires WebView2. Linux needs WebKitGTK 4.1, GTK 3, libnotify.so.4, a graphical desktop with legacy status icons and notify-send for notifications. On Ubuntu install libwebkit2gtk-4.1-0, libnotify4 and libnotify-bin. macOS uses WebKit and an AppKit status menu via osascript. On desktops without a tray, stop the host from its terminal. Test Linux with xvfb-run -a bash tests/desktop-smoke.sh /path/to/Dispatch.
 
@@ -52,4 +58,6 @@ RemoteOwner adds an opt-in second listener with HTTPS, an exact origin and a pri
 
 ## 9. Distribution
 
-The publish scripts compile the React app, embed the dist directory in the API and produce a self-contained executable. Native tray and webview dependencies still come from the operating system. GitHub Actions runs the contract and browser suites, publishes platform ZIP files, and exercises a real Linux window, PostgreSQL database and HTTPS container. The macOS job runs the headless executable. Verify native menus, OAuth and notifications with a test account and the target OS before distribution.
+From a clean checkout use `python scripts/prepare-frame.py` before direct dotnet commands. Git fetches the pinned commit of [FRAME](https://github.com/Unasserted-Labs/frame/pull/1) and builds a repository-local package feed under `.frame`. NuGet maps the FRAME packages to this feed. The run and publish scripts automate that step. Move a modified checkout aside before retrying. The Dockerfile uses `DispatchHeadless=true` to exclude all GUI projects and packages and needs no FRAME checkout.
+
+The publish scripts build React and embed the output in the self-contained application. Native tray and webview dependencies still come from the operating system. GitHub Actions runs the contract and browser suites, publishes platform ZIP files, and exercises a real Linux window, PostgreSQL database and HTTPS container. The macOS job runs the headless executable. Verify native menus, OAuth and notifications with a test account and the target OS before distribution.

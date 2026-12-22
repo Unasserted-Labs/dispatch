@@ -29,6 +29,7 @@ import {
 import { Modal } from "./Modal";
 import { ThreadTasks } from "./Tasks";
 import { ContactForm } from "./Contacts";
+import { windowCommand } from "./desktop";
 
 type Compose = {
   mode: "new" | "reply" | "edit" | "simulate";
@@ -531,18 +532,8 @@ export function Inbox() {
   );
 }
 
-function windowCommand(message: "expand" | "close") {
-  const bridge = (
-    window as unknown as {
-      external?: { sendMessage?: (message: string) => void };
-    }
-  ).external;
-  if (bridge?.sendMessage) bridge.sendMessage(message);
-  else if (message === "close") window.close();
-}
-
 export function Focused({ expand }: { expand: (thread?: string) => void }) {
-  const { status } = useClient();
+  const { status, report } = useClient();
   const rows = useRows<Preview>("search_threads", { filter: "review" });
   const [selected, select] = useState(
     new URLSearchParams(location.search).get("thread") || undefined,
@@ -551,8 +542,8 @@ export function Focused({ expand }: { expand: (thread?: string) => void }) {
   const thread = selected || rows?.[0]?.thread;
   useEffect(() => { if(thread && !selected) select(thread); },[thread, selected]);
   const full = () => {
-    windowCommand("expand");
-    expand(thread);
+    // Let FRAME finish the request against the review URL before changing routes.
+    void windowCommand("expand").then(() => expand(thread)).catch(report);
   };
   return (
     <main className="focused">
@@ -579,7 +570,7 @@ export function Focused({ expand }: { expand: (thread?: string) => void }) {
         <button
           className="icon-button"
           aria-label="Close"
-          onClick={() => windowCommand("close")}
+          onClick={() => void windowCommand("close").catch(report)}
         >
           <X />
         </button>

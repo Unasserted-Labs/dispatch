@@ -61,9 +61,42 @@ export function returningPage() {
   return "Inbox";
 }
 
+function BrowserSetup({ provider, close }: { provider: string; close: () => void }) {
+  return (
+    <Modal title={`Connect ${provider} in your browser`} onClose={close}>
+      <div className="stack">
+        <p>
+          Keep Dispatch running. On this computer, open the private link in
+          {" "}<code>DispatchMailboxV1/owner-launch.txt</code> in your browser.
+          The file is in your Dispatch data folder. Never share this link.
+        </p>
+        <p>
+          Already used the link? Visit <code>{location.origin}</code> in the
+          paired browser. If you lost that session, quit Dispatch from the tray
+          and restart it to create a new link.
+        </p>
+        <p>
+          In the browser, open <strong>{provider === "Gmail" ? "Settings" : "Agent"}</strong>{" "}
+          and start {provider} sign-in there. Finish in that same browser, then
+          return here and refresh.
+        </p>
+        <button className="primary" data-autofocus onClick={close}>
+          Got it
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
 function useSignIn() {
   const { run, report, route } = useClient();
-  return async (method: "chatgpt_start" | "gmail_start", input: object) => {
+  const [provider, setProvider] = useState<string>();
+  async function start(method: "chatgpt_start" | "gmail_start", input: object) {
+    // The HTTP-only OAuth state cookie must be set in the browser handling the callback.
+    if (window.frameDesktop) {
+      setProvider(method === "gmail_start" ? "Gmail" : "ChatGPT");
+      return;
+    }
     const result = await run<{ url: string }>(method, input);
     if (!result) return;
     const issuer =
@@ -81,13 +114,19 @@ function useSignIn() {
       /* Return to Inbox instead. */
     }
     location.assign(url.href);
+  }
+  return {
+    start,
+    browserSetup: provider && (
+      <BrowserSetup provider={provider} close={() => setProvider(undefined)} />
+    ),
   };
 }
 
 export function Gmail({ gmail }: { gmail: Catalog["gmail"] }) {
   const { status, busy, run } = useClient();
   const [show, setShow] = useState(false);
-  const start = useSignIn();
+  const { start, browserSetup } = useSignIn();
   const send = gmail.connected && !gmail.canSend;
   const title = send
     ? "Add Gmail sending"
@@ -96,9 +135,16 @@ export function Gmail({ gmail }: { gmail: Catalog["gmail"] }) {
       : "Connect Gmail";
   return (
     <>
-      <button disabled={busy} onClick={() => setShow(true)}>
+      <button
+        disabled={busy}
+        onClick={() => {
+          if (window.frameDesktop) void start("gmail_start", {});
+          else setShow(true);
+        }}
+      >
         {title}
       </button>
+      {browserSetup}
       {gmail.connected && (
         <button
           disabled={busy}
@@ -383,7 +429,7 @@ function usePlanModels(enabled: boolean) {
 export function AIConnection({ catalog }: { catalog?: Catalog }) {
   const { run, busy } = useClient();
   const [setup, setSetup] = useState<Adapter>();
-  const start = useSignIn();
+  const { start, browserSetup } = useSignIn();
   if (!catalog)
     return (
       <section className="event stack">
@@ -506,6 +552,7 @@ export function AIConnection({ catalog }: { catalog?: Catalog }) {
           </div>
         </>
       )}
+      {browserSetup}
       <FirstPlanUse enabled={account.planEnabled} />
       {setup && (
         <AiSetup

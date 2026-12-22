@@ -8,6 +8,7 @@ using Dispatch.Security;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.StaticFiles;
 
+#if !DISPATCH_HEADLESS
 if (args.Contains("--window"))
 {
     if(OperatingSystem.IsWindows())
@@ -20,9 +21,10 @@ if (args.Contains("--window"))
     else Dispatch.Desktop.DesktopHost.Render();
     return;
 }
+#endif
 if (args.Contains("--mcp")) { await Dispatch.Integrations.DispatchMcp.Run(args); return; }
 var noBrowser = args.Contains("--no-browser");
-var builder = WebApplication.CreateBuilder(args.Where(a => a is not ("--no-browser" or "--desktop" or "--browser")).ToArray());
+var builder = WebApplication.CreateBuilder(args.Where(a => a is not ("--no-browser" or "--desktop" or "--browser" or "--background")).ToArray());
 noBrowser |= builder.Configuration.GetValue<bool>("Dispatch:NoBrowser");
 
 builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning); // OAuth query strings and message bodies must not enter request logs.
@@ -78,7 +80,7 @@ app.Use(async (ctx, next) =>
         ctx.Response.Headers["Referrer-Policy"] = "no-referrer";
         ctx.Response.Headers["X-Frame-Options"] = "DENY";
         ctx.Response.Headers["Cache-Control"] = "no-store";
-        ctx.Response.Headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'";
+        ctx.Response.Headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; frame-src 'none'; base-uri 'none'; object-src 'none'";
         var origin = ctx.Request.Headers.Origin.ToString();
         if (origin.Length > 0 && (ctx.Request.IsHttps ? origin!=remote?.Origin.GetLeftPart(UriPartial.Authority) : origin != uiOrigin && origin != address)) throw new DomainError("Origin not allowed.", 403);
         if (ctx.Request.Path.StartsWithSegments("/agent") && origin.Length > 0) throw new DomainError("Agent connections are not browser sessions.", 403);
@@ -128,6 +130,17 @@ app.MapPost("/agent/action", async (JsonElement body, HttpContext ctx, Mailbox m
 // The standalone executable embeds the same React app. Development uses Vite; no second backend exists.
 var assembly = Assembly.GetExecutingAssembly();
 var embedded = assembly.GetManifestResourceNames().Where(n => n.StartsWith("DispatchUi/", StringComparison.Ordinal)).ToDictionary(n => n[11..].Replace('\\', '/'), n => n, StringComparer.Ordinal);
+#if !DISPATCH_HEADLESS
+var background = args.Contains("--background");
+var desktopMode = !noBrowser && !args.Contains("--browser") &&
+    (background || args.Contains("--desktop") || assembly.GetName().Name == "Dispatch");
+if (desktopMode)
+{
+    if (uiOrigin != address || !embedded.ContainsKey("index.html"))
+        throw new InvalidOperationException("Desktop mode requires the embedded UI served by this process.");
+    app.MapGet("/frame.js", () => Results.Text(Frame.FrameScript.Source, "application/javascript"));
+}
+#endif
 var contentTypes = new FileExtensionContentTypeProvider();
 app.MapFallback("/{**path}", async (HttpContext ctx) =>
 {
@@ -140,16 +153,38 @@ app.MapFallback("/{**path}", async (HttpContext ctx) =>
     }
     if (!contentTypes.TryGetContentType(resource, out var type)) type = "application/octet-stream";
     ctx.Response.ContentType = type;
-    await using var stream = assembly.GetManifestResourceStream(resource)!; await stream.CopyToAsync(ctx.Response.Body, ctx.RequestAborted);
+    await using var stream = assembly.GetManifestResourceStream(resource)!;
+#if !DISPATCH_HEADLESS
+    if (desktopMode && resource == embedded["index.html"])
+    {
+        using var reader = new StreamReader(stream);
+        var html = await reader.ReadToEndAsync(ctx.RequestAborted);
+        await ctx.Response.WriteAsync(html.Replace("<head>", "<head><script src=\"/frame.js\"></script>"), ctx.RequestAborted);
+        return;
+    }
+#endif
+    await stream.CopyToAsync(ctx.Response.Body, ctx.RequestAborted);
 });
-var desktopMode = !noBrowser && !args.Contains("--browser") && (args.Contains("--desktop") || assembly.GetName().Name=="Dispatch");
+#if !DISPATCH_HEADLESS
 using var desktop = desktopMode ? new Dispatch.Desktop.DesktopHost(owner.IssueWindow,uiOrigin,app.Lifetime.StopApplication) : null;
 if(desktop!=null) app.Services.GetRequiredService<Mailbox>().ReviewReady += desktop.Review;
+#endif
 app.Lifetime.ApplicationStarted.Register(() =>
 {
     Console.WriteLine("DISPATCH_READY=" + address);
     Console.WriteLine("Private browser launch link: " + launchFile);
-    if (desktop != null) desktop.Start();
+#if !DISPATCH_HEADLESS
+    if (desktop != null)
+    {
+        try { desktop.Start(openWindow: !background); }
+        catch (PlatformNotSupportedException)
+        {
+            app.Logger.LogError("Tray unavailable. Use --no-browser for a headless worker.");
+            Environment.ExitCode = 1;
+            app.Lifetime.StopApplication();
+        }
+    }
     else if (!noBrowser) try { Process.Start(new ProcessStartInfo(launchUrl) { UseShellExecute = true }); } catch { app.Logger.LogWarning("Open the private owner-launch.txt link manually to pair the browser."); }
+#endif
 });
 await app.RunAsync();

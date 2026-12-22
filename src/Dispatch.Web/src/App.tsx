@@ -18,6 +18,7 @@ import {
   User,
 } from "lucide-react";
 import { api, ApiError, action, pairBrowser } from "./api";
+import { desktopMounted } from "./desktop";
 import {
   Context,
   useClient,
@@ -250,6 +251,9 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [notice]);
   const id = status?.mailboxId;
+  useEffect(() => {
+    if (id) void desktopMounted()?.catch(report);
+  }, [id, report]);
   useEffect(() => {
     if (!id) return;
     setRoute({ page: returningPage() });

@@ -1,0 +1,39 @@
+import { pairBrowser } from "./api";
+
+declare global {
+  interface Window {
+    frameDesktop?: {
+      readonly ready: boolean;
+      call(command: "mounted" | "expand" | "close"): Promise<string | null>;
+    };
+  }
+}
+
+let mounted: Promise<string | null> | undefined;
+
+// Called after React commits the authenticated mailbox. Reuse the existing
+// pairing promise and send no account information through the native channel.
+export function desktopMounted() {
+  const frame = window.frameDesktop;
+  if (!frame) return;
+  return (mounted ??= pairBrowser().then(async () => {
+    if (!frame.ready) {
+      await new Promise<void>((resolve) =>
+        window.addEventListener("frame-ready", () => resolve(), { once: true }),
+      );
+    }
+    return frame.call("mounted");
+  }));
+}
+
+export async function windowCommand(command: "expand" | "close") {
+  const frame = window.frameDesktop;
+  if (!frame) {
+    if (command === "close") window.close();
+    return;
+  }
+
+  // FRAME allows one outstanding command per document.
+  await desktopMounted();
+  await frame.call(command);
+}

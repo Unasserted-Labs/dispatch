@@ -215,6 +215,19 @@ try {
       await click("Dismiss");
     await shot(name.toLowerCase());
     if (name === "Agent") {
+      // A WebView cannot transfer its HTTP-only OAuth cookie to the system browser.
+      let started = false;
+      const observe = request => {
+        if (request.postData()?.includes("chatgpt_start")) started = true;
+      };
+      page.on("request", observe);
+      await page.evaluate(() => { window.frameDesktop = { ready: true, call: async () => "ok" }; });
+      await click("Continue with ChatGPT");
+      await dialog().getByText("Connect ChatGPT in your browser").waitFor();
+      await click("Got it", dialog());
+      await page.evaluate(() => { delete window.frameDesktop; });
+      page.off("request", observe);
+      assert.equal(started, false, "OAuth must start inside the paired browser");
       await click("Connect scripted AI");
       await click("Preview thread");
       await dialog()

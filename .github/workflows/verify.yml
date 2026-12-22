@@ -46,6 +46,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - run: python scripts/prepare-frame.py
       - name: Install frontend dependencies
         run: npm --prefix src/Dispatch.Web ci --no-audit --no-fund
       - name: Typecheck and build UI
@@ -75,6 +76,9 @@ jobs:
         env:
           DISPATCH_EXECUTABLE: artifacts/${{ matrix.runtime }}/${{ matrix.executable }}
         run: python tests/verify.py
+      - name: Exercise Windows GUI and background launchers
+        if: runner.os == 'Windows'
+        run: python tests/windows-desktop.py artifacts/win-x64
       - name: Exercise packaged browser workflows
         if: runner.os == 'Linux'
         env:
@@ -126,6 +130,7 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
+      - run: python3 scripts/prepare-frame.py
       - run: dotnet build src/Dispatch.Api -c Release
       - run: python tests/verify.py
         env:

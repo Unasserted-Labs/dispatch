@@ -76,6 +76,8 @@ public sealed partial class Mailbox
         db.Insert(new AccessGrant(id, name, Hash(token), JsonSerializer.Serialize(scopes), Live, false));
         db.Log(actor, "grant", "Created " + id + " · " + string.Join(", ", scopes));
         var command = Environment.ProcessPath!;
+        if (OperatingSystem.IsWindows() && Path.GetFileName(command).Equals("DispatchDesktop.exe", StringComparison.OrdinalIgnoreCase))
+            command = Path.Combine(Path.GetDirectoryName(command)!, "Dispatch.exe");
         string[] args = Path.GetFileNameWithoutExtension(command).Equals("dotnet", StringComparison.OrdinalIgnoreCase)
             ? [Path.GetFullPath(Environment.GetCommandLineArgs()[0]), "--mcp"] : ["--mcp"];
         return new
