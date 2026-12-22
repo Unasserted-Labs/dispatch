@@ -10,17 +10,13 @@ public sealed class MailboxWorker(Mailbox mailbox, ILogger<MailboxWorker> log) :
 {
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
-        var workers = new Dictionary<Mailbox,Task>();
+        var workers = new List<Task>();
         try
         {
-            while (!ct.IsCancellationRequested)
-            {
-                foreach (var account in mailbox.Accounts)
-                    if (!workers.ContainsKey(account)) workers[account] = Run(account,ct);
-                await Task.Delay(500,ct);
-            }
+            await foreach (var account in mailbox.Registrations(ct))
+                workers.Add(Run(account,ct));
         }
-        finally { await Task.WhenAll(workers.Values); }
+        finally { await Task.WhenAll(workers); }
     }
     async Task Run(Mailbox account, CancellationToken ct)
     {

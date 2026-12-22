@@ -16,7 +16,9 @@ public sealed partial class Mailbox : IDisposable
     readonly SemaphoreSlim selection = new(1,1);
     readonly System.Collections.Concurrent.ConcurrentDictionary<string,Mailbox> accounts = new();
     Mailbox? selected;
-    internal IEnumerable<Mailbox> Accounts => accounts.Values;
+    readonly System.Threading.Channels.Channel<Mailbox> registrations =
+        System.Threading.Channels.Channel.CreateUnbounded<Mailbox>();
+    internal IAsyncEnumerable<Mailbox> Registrations(CancellationToken ct) => registrations.Reader.ReadAllAsync(ct);
 
     Mailbox(Mailbox owner, DispatchStore store)
     {
@@ -45,6 +47,7 @@ public sealed partial class Mailbox : IDisposable
         accounts[db.MailboxId] = selected = this;
         foreach (var id in db.Use(c=>c.Accounts.Select(a=>a.MailboxId).ToArray()))
             if (id!=db.MailboxId) accounts[id]=new Mailbox(this,new DispatchStore(this.database,id,activate:false));
+        foreach (var account in accounts.Values) registrations.Writer.TryWrite(account);
     }
     public void Dispose()
     {
@@ -68,6 +71,7 @@ public sealed partial class Mailbox : IDisposable
                 {
                     var store = new DispatchStore(database,Id(),Email(Required(input,"email")));
                     accounts[store.MailboxId] = selected = new Mailbox(this,store);
+                    registrations.Writer.TryWrite(selected);
                 }
                 else
                 {
@@ -105,7 +109,8 @@ public sealed partial class Mailbox : IDisposable
             {
                 "get_status" or "setup_status" => Status(),
                 "schedule_draft" or "reschedule_email" or "cancel_scheduled" => Plan(op,input),
-                "list_documents" => Documents,
+                "list_documents" => Documents.Select(x=>new{x.Name}).ToArray(),
+                "get_document" => Documents.SingleOrDefault(x=>x.Name==Required(input,"name",160)) ?? throw new DomainError("Document missing.",404),
                 "save_document" or "remove_document" => Knowledge(op,input),
                 "list_permissions" => new[]{new {policy=Permissions,targets=Targets,version=Config.Version}},
                 "set_permissions" => Policy(input),
@@ -211,7 +216,7 @@ public sealed partial class Mailbox : IDisposable
         var peer = outbound ? letter.To : letter.From;
         var direction = outbound ? "sent" : "inbox";
         if (letter.MessageId.Length > 0 && db.Use(c => c.Messages.FirstOrDefault(m => m.Mid == letter.MessageId &&
-            m.Sender == letter.From && m.Recipient == letter.To && m.Direction == direction)) is { } match)
+            m.Sender == letter.From && m.Recipient == letter.To && (m.Direction == direction || (direction=="inbox" && m.Direction=="filed")))) is { } match)
         {
             if (letter.Outbound && match.State == "Unknown")
             {

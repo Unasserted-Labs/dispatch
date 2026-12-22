@@ -1042,3 +1042,11 @@ button.primary:hover:not(:disabled) {
 details summary { cursor:pointer;font-size:13px;padding-block:10px;overflow-wrap:anywhere }
 details pre { white-space:pre-wrap;max-height:300px;overflow:auto }
 nav { overflow:auto }
+.focus-body { display:flex;flex-direction:column;min-height:0;overflow:auto }
+.focus-body .reader { flex:1;min-height:220px }
+.focus-body .work-row { padding-inline:18px }
+aside { min-height:0 }
+@media (max-width:640px) {
+  nav { justify-content:flex-start }
+  nav button { flex:0 0 76px }
+}

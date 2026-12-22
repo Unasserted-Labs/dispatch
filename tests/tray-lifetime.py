@@ -60,6 +60,12 @@ with tempfile.TemporaryDirectory() as profile:
         wait_for(lambda: not app_children(host) and not window("dispatch", True), 15, "in-app close", host)
         assert health(port)
         tray.open()
+        panel = wait_for(lambda: window("dispatch", True), 20, "tray overview", host)
+        assert panel[1] < review[1], "Overview should be narrower than review"
+        sleep(2)
+        x11("xdotool", "windowactivate", "--sync", panel[0], "key", "alt+F4")
+        wait_for(lambda: not app_children(host), 15, "panel released", host)
+        tray.workspace()
         wait_for(lambda: window("dispatch"), 20, "full workspace", host)
         sleep(3)
         tray.quit()

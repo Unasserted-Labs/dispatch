@@ -5,7 +5,7 @@ import sys
 import os
 import re
 
-commit = os.environ.get('FRAME_REVISION', 'bbc127fd06f6751557d98dcf7435d851aa77ecee')
+commit = os.environ.get('FRAME_REVISION', '227ab533bdbfbb5f639317d2dcfe029ec1591464')
 if not re.fullmatch('[a-f0-9]{40}', commit):
     sys.exit('Expected a full FRAME revision.')
 remote = 'https://github.com/Unasserted-Labs/frame.git'

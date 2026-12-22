@@ -24,6 +24,8 @@ public sealed class MicrosoftAgentRuntime : IAgentRuntime
         var result = await agent.RunAsync(JsonSerializer.Serialize(new { input.Subject, input.Body }), cancellationToken:ct);
         var proposal = JsonSerializer.Deserialize<Proposal>(result.Text) ?? throw new ProviderFailure("Empty proposal");
         // More context is useful to a reviewer. Never automatically release historical content.
+        if ((client.UsedTool || !model.SupportsActions) && proposal.Action=="Actions")
+            return new("Decision","Review actions requiring earlier messages.");
         return (client.UsedTool || !model.SupportsActions) && proposal.Action=="Reply"
             ? proposal with { Action="Draft" } : proposal;
     }

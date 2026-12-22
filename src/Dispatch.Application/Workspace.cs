@@ -91,7 +91,9 @@ public sealed partial class Mailbox
         {
             if(work.Kind=="Todo" || work.Version!=Config.Version) throw new DomainError("Action changed. Dismiss it and review the message.",409);
             if(work.Kind=="SuggestTodo") AddWork(Message(work.MessageId),"Todo",work.Value);
-            else await Organize(Message(work.MessageId),work.Kind,work.Value,ct);
+            else await ManageFolders("organize",JsonSerializer.SerializeToElement(new {
+                id=work.MessageId,kind=work.Kind,folder=work.Value
+            }),ct);
         }
         db.Set("attention",Pending.Where(x=>x.Id!=id).ToArray());
         db.Log(actor,op,work.Kind,work.Thread);
@@ -138,7 +140,7 @@ public sealed partial class Mailbox
     async Task ApplyProposal(JobEntry job,string body,CancellationToken ct)
     {
         var row=Message(job.Anchor);
-        if(job.Requester!="owner" || Config.PolicyOwner!="owner" || job.Origin=="assignment" && job.Instruction.Length==0)
+        if(job.Requester!="owner" || Config.PolicyOwner!="owner")
             throw new DomainError("Owner policy required.");
         using var doc=JsonDocument.Parse(body);
         var items=doc.RootElement.EnumerateArray().Select(x=>new {
@@ -169,10 +171,18 @@ public sealed partial class Mailbox
                     body=a.Value+(forward ? $"\n\nFrom: {row.Sender}\n{row.Subject}\n\n{row.Body}" : "")
                 }));
                 if(policy[a.Kind]=="Auto" && job.CanSend && !Documents.Any())
+                {
                     await Submit(draft.Id,false,ct,job.Mode);
+                    var status=Message(draft.Id).State;
+                    if(status is "Unknown" or "Failed")
+                    {
+                        Finish(job.Id,status,"Verify the outgoing message in Sent before retrying.");
+                        return;
+                    }
+                }
                 else ReviewReady?.Invoke();
             }
-            else if(policy[a.Kind]=="Review") AddWork(row,a.Kind=="Todo"?"SuggestTodo":a.Kind,a.Kind+" "+a.Value,a.Value);
+            else if(policy[a.Kind]=="Review") AddWork(row,a.Kind=="Todo"?"SuggestTodo":a.Kind,(a.Kind+" "+a.Value).Trim()+" · "+row.Subject,a.Value);
             else await Organize(row,a.Kind,a.Value,ct);
         }
         Finish(job.Id,"Completed","Applied mailbox policy");

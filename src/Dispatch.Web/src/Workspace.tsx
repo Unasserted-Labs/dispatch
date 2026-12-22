@@ -8,14 +8,14 @@ type Work = {id:string;thread:string;title:string;kind:string};
 type Folder = {name:string;labels:boolean;move:boolean;destination:boolean};
 type Plan = {id:string;subject:string;recipient:string;thread:string;due:number;live:boolean};
 
-function WorkList({open}:{open:(thread:string)=>void}) {
+export function WorkList({open,only}:{open:(thread:string)=>void;only?:string}) {
   const {run,busy}=useClient();
   const tasks=useRows<Work>("list_attention",{});
-  return <>{tasks?.map(t=><div key={t.id} className="line work-row">
-    <button onClick={()=>open(t.thread)}>{t.title}</button>
+  return <>{tasks?.filter(t=>!only||t.thread===only).map(t=><div key={t.id} className="line work-row">
+    {only?<span>{t.title}</span>:<button onClick={()=>open(t.thread)}>{t.title}</button>}
     {t.kind!=="Todo" && <button disabled={busy} onClick={()=>run("approve_action",{id:t.id})}>Approve</button>}
     <button disabled={busy} onClick={()=>run("complete_todo",{id:t.id})}>{t.kind==="Todo"?"Complete":"Dismiss"}</button>
-  </div>)}{tasks?.length===0 && <p>No open tasks.</p>}</>;
+  </div>)}{!only && tasks?.length===0 && <p>No open tasks.</p>}</>;
 }
 export function Tasks(){
   const {go}=useClient();
@@ -49,6 +49,7 @@ export function Overview({compact=false}:{compact?:boolean}) {
     <div className="stats">{[[s.unread??"—","Unread"],[s.sentToday,s.live?"Sent today":"Sent / captured"],[s.reviewCount+s.pending,"To review"]].map(([n,label])=>
       <div key={label}><strong>{n}</strong><small>{label}</small></div>)}</div>
     <h3>Needs attention</h3>
+    {s.sync==="Sync failed" && <button onClick={()=>void windowCommand("expand").then(()=>go({page:"Settings"})).catch(report)}>Check connection in Settings</button>}
     {reviews?.map(r=><button className="work-row" key={r.thread} onClick={()=>open(r.thread)}>
       <span>{r.subject || r.sender}<small>{r.state}</small></span><ChevronRight/></button>)}
     <WorkList open={open}/>
@@ -140,9 +141,18 @@ function Permissions({settings}:{settings:Policy}){
   </section>;
 }
 
+function DocumentText({name}:{name:string}){
+  const [text,setText]=useState("");
+  const {run}=useClient();
+  return text ? <pre className="prose">{text}</pre> : <button onClick={async()=>{
+    const doc=await run<{content:string}>("get_document",{name});
+    if(doc)setText(doc.content);
+  }}>View content</button>;
+}
+
 export function Knowledge(){
   const {run,report}=useClient();
-  const docs=useRows<{name:string;content:string}>("list_documents",{});
+  const docs=useRows<{name:string}>("list_documents",{});
   const settings=useRows<Policy>("list_permissions",{})?.[0];
   return <>{settings && <Permissions key={settings.version} settings={settings}/>}
     <section className="event stack"><h2>Mailbox knowledge</h2>
@@ -157,8 +167,8 @@ export function Knowledge(){
         await run("save_document",{name:f.name,content,pdf},"Knowledge updated");
       } catch(error){report(error)}
     }}/>
-    {docs?.map(d=><details key={d.name}><summary>{d.name}</summary>
-      <pre className="prose">{d.content}</pre>
+    {docs?.map(d=><details key={d.name+settings?.version}><summary>{d.name}</summary>
+      <DocumentText name={d.name}/>
       <button onClick={()=>confirm("Remove "+d.name+"?")&&run("remove_document",{name:d.name})}>Remove document</button></details>)}
     </section></>;
 }

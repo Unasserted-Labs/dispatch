@@ -36,7 +36,7 @@ type Compose = {
   message?: Message;
 };
 const peer = (message: Message | Preview) =>
-  message.direction === "inbox" ? message.sender : message.recipient;
+  ["inbox","filed"].includes(message.direction) ? message.sender : message.recipient;
 function Composer({
   mode,
   message,
@@ -126,7 +126,7 @@ function Composer({
   );
 }
 
-import { MessageActions } from "./Workspace";
+import { MessageActions, WorkList } from "./Workspace";
 function Reader({
   thread,
   back,
@@ -578,7 +578,10 @@ export function Focused({ expand, initial, back }: { expand: (thread?: string) =
         </button>
       </header>
       {thread ? (
-        <Reader key={thread} thread={thread} compose={compose} back={full} />
+        <div className="focus-body">
+          <WorkList only={thread} open={()=>{}}/>
+          <Reader key={thread} thread={thread} compose={compose} back={full} />
+        </div>
       ) : (
         <Empty title={rows ? "Nothing needs review" : "Opening…"} />
       )}

@@ -35,7 +35,7 @@ public sealed partial class Mailbox
         else if (thread.Length > 0)
         {
             var source = LastNonDraft(thread) ?? throw new DomainError("Conversation not found.", 404);
-            recipient = Email(source.Direction == "inbox" ? source.Sender : source.Recipient);
+            recipient = Email(source.Direction is "inbox" or "filed" ? source.Sender : source.Recipient);
             if (Text(input, "to") is { Length: > 0 } to && Email(to) != recipient) throw new DomainError("Reply recipient cannot change.", 403);
             subject = Header(source.Subject);
             native = source.Native;
