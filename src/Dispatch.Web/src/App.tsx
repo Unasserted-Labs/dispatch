@@ -2,7 +2,9 @@ import { returningPage } from "./Providers";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Activity as ActivityIcon,
-  Bot,
+  AudioLines,
+  Feather,
+  PanelLeft,
   Inbox as InboxIcon,
   RefreshCw,
   Search,
@@ -40,7 +42,7 @@ import { TaskLink } from "./Tasks";
 const pages = {
   Inbox: InboxIcon,
   Contacts: Users,
-  Agent: Bot,
+  Agent: AudioLines,
   Activity: ActivityIcon,
   Settings: Settings2,
 };
@@ -184,6 +186,9 @@ export default function App() {
   const [route, setRoute] = useState<Route>({ page: "Inbox" });
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [collapsed, setCollapsed] = useState(
+    localStorage.getItem("rail") === "compact",
+  );
   const [find, setFind] = useState(false);
   const [notice, setNotice] = useState<{ text: string; error?: boolean }>();
   const inflight = useRef(false);
@@ -290,12 +295,17 @@ export default function App() {
       }}
       key={id}
     >
-      <div className="shell">
+      <div className={"shell " + (collapsed ? "compact-rail" : "")}>
         <aside>
-          <div className="brand">
-            <img src="/favicon.svg" alt="" />
-            Dispatch
-          </div>
+          <button
+            className="primary compose"
+            title="Compose"
+            aria-label="Compose"
+            onClick={() => go({ page: "Inbox", compose: true })}
+          >
+            <Feather />
+            <span>Compose</span>
+          </button>
           <nav aria-label="Mailbox">
             {sections.map((page) => {
               const Icon = pages[page];
@@ -323,7 +333,23 @@ export default function App() {
         </aside>
         <main>
           <header className="bar">
-            <h1>{route.page}</h1>
+            <div className="brand">
+              <img src="/favicon.svg" alt="" />
+              Dispatch
+            </div>
+            <button
+              className="icon-button rail-toggle"
+              title="Toggle sidebar"
+              aria-label="Toggle sidebar"
+              aria-expanded={!collapsed}
+              onClick={() => {
+                setCollapsed(!collapsed);
+                localStorage.setItem("rail", collapsed ? "full" : "compact");
+              }}
+            >
+              <PanelLeft />
+            </button>
+            {route.page !== "Inbox" && <h1>{route.page}</h1>}
             <button
               className="finder"
               aria-label="Search Dispatch"
@@ -332,6 +358,21 @@ export default function App() {
               <Search />
               <span>Search</span>
               <kbd>{navigator.platform.includes("Mac") ? "⌘ K" : "Ctrl K"}</kbd>
+            </button>
+            <button
+              className="agent-state quiet"
+              onClick={() => go({ page: "Agent" })}
+            >
+              {status.paused || status.agentPaused
+                ? "Agent paused"
+                : status.enabled
+                  ? "Agent running"
+                  : "Agent off"}
+              {status.enabled && (
+                <span className="text-graphite">
+                  {status.autoSend ? "Automatic replies" : "Draft only"}
+                </span>
+              )}
             </button>
             <span className="mobile-account">{status.email}</span>
             <span className={"indicator " + (status.live ? "warning" : "")}>

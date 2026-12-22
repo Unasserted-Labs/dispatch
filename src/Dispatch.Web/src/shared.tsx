@@ -5,6 +5,7 @@ import { action } from "./api";
 export type Page = "Inbox" | "Contacts" | "Agent" | "Activity" | "Settings";
 export type Route = {
   page: Page;
+  compose?: boolean;
   thread?: string;
   query?: string;
   address?: string;
@@ -14,6 +15,9 @@ export type Status = Account & {
   live: boolean;
   paused: boolean;
   enabled: boolean;
+  autoSend: boolean;
+  agentPaused: boolean;
+  reviewCount: number;
   ai: string;
   reader: string;
   sender: string;
@@ -38,6 +42,7 @@ export type Preview = {
 export type Message = Omit<Preview, "preview" | "pending"> & {
   id: string;
   body: string;
+  author: string;
 };
 export type Contact = {
   email: string;

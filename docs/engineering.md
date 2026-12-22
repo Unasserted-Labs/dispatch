@@ -33,3 +33,9 @@ One bounded channel coalesces change notifications. Between operations the worke
 MicrosoftAgentRuntime constructs a fresh ChatClientAgent for each task. ProposalClient adapts the existing provider contract to IChatClient, keeping provider-specific billing and structured responses intact. The only function exposed is GetThread. The model may request it once, without specifying any identifiers. Dispatch rechecks the job, limits history to four short messages with the same peer, checks the hourly budget again and lets the framework run one more turn. Replies using this extra context always require review. Preview and text-only models have no history access.
 
 A single agent policy per active mailbox handles immediate, delayed and explicitly delegated jobs. Agent settings contain Markdown instructions. Changing instructions invalidates stale jobs. The model has no tool to send messages. External MCP clients can operate independently of this agent and are constrained by their grants.
+
+## 5–6. Studio UI and expanded workspace
+
+Dispatch.Web/src/studio.css defines Tailwind theme tokens and locally bundled fonts. styles.css applies the shared desktop and narrow layouts. App.tsx owns the shell and refreshes the paired owner's mailbox. Inbox.tsx composes a conversation list and reader. The review filter includes drafts, delivery problems and explicit agent decisions. Capture vs live delivery and automation vs draft-only are separate settings. Ctrl+K finds threads, contacts and views.
+
+To verify, run the Vite production build, embed it in the Release API with -p:DispatchEmbedUi=true and run npm --prefix tests/Dispatch.Browser test with Playwright Chromium installed. The browser suite writes screenshots under its test-results directory.

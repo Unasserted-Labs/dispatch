@@ -1,6 +1,8 @@
 import { useState } from "react";
 import {
   ArrowLeft,
+  Search,
+  SlidersHorizontal,
   Inbox as Tray,
   PenLine,
   Send,
@@ -189,54 +191,71 @@ function Reader({
             <ThreadTasks thread={thread} />
             {person?.blocked && <span className="warning">Blocked</span>}
           </div>
-          {messages.map((m) => (
-            <article className="letter" key={m.id}>
-              <div className="line">
-                <b>{m.sender === status.email ? "You" : m.sender}</b>
-                <time>{date(m.at)}</time>
-              </div>
-              <div className="line">
-                <small>To {m.recipient}</small>
-                <small className="pill">{m.state}</small>
-              </div>
-              <div className="prose">{m.body}</div>
-              {m.state === "Unknown" && (
-                <p className="warning">
-                  Delivery is uncertain. Check Sent before trying again.
-                </p>
-              )}
-              {m.state === "Draft" && (
+          {[...messages]
+            .sort(
+              (a, b) =>
+                Number(a.state === "Draft") - Number(b.state === "Draft"),
+            )
+            .map((m) => (
+              <article className="letter" key={m.id}>
                 <div className="line">
-                  <button
-                    className="primary"
-                    disabled={busy || status.paused || person?.blocked}
-                    onClick={() => submit(m)}
-                  >
-                    <Send />
-                    {status.live ? "Send live" : "Capture locally"}
-                  </button>
-                  <button onClick={() => compose({ mode: "edit", message: m })}>
-                    <PenLine />
-                    Edit
-                  </button>
-                  <button
-                    disabled={busy}
-                    onClick={async () => {
-                      if (
-                        confirm("Discard this draft?") &&
-                        (await run("discard_draft", { id: m.id })) &&
-                        messages.length === 1
-                      )
-                        back();
-                    }}
-                  >
-                    <Trash2 />
-                    Discard
-                  </button>
+                  {m.author === "runner" && m.state === "Draft" ? (
+                    <span className="review-mark uppercase tracking-[.18em] text-xs text-graphite">
+                      Suggested reply
+                    </span>
+                  ) : (
+                    <b>
+                      {m.sender === status.email
+                        ? "You"
+                        : person?.name || m.sender}
+                    </b>
+                  )}
+                  <time>{date(m.at)}</time>
                 </div>
-              )}
-            </article>
-          ))}
+                <div className="line">
+                  <small>To {m.recipient}</small>
+                  <small className="pill">{m.state}</small>
+                </div>
+                <div className="prose">{m.body}</div>
+                {m.state === "Unknown" && (
+                  <p className="warning">
+                    Delivery is uncertain. Check Sent before trying again.
+                  </p>
+                )}
+                {m.state === "Draft" && (
+                  <div className="line">
+                    <button
+                      className="primary"
+                      disabled={busy || status.paused || person?.blocked}
+                      onClick={() => submit(m)}
+                    >
+                      <Send />
+                      {status.live ? "Send live" : "Capture locally"}
+                    </button>
+                    <button
+                      onClick={() => compose({ mode: "edit", message: m })}
+                    >
+                      <PenLine />
+                      Edit
+                    </button>
+                    <button
+                      disabled={busy}
+                      onClick={async () => {
+                        if (
+                          confirm("Discard this draft?") &&
+                          (await run("discard_draft", { id: m.id })) &&
+                          messages.length === 1
+                        )
+                          back();
+                      }}
+                    >
+                      <Trash2 />
+                      Discard
+                    </button>
+                  </div>
+                )}
+              </article>
+            ))}
           {contact && (
             <ContactForm
               contact={person}
@@ -262,7 +281,11 @@ export function Inbox() {
   const [filter, setFilter] = useState("all");
   const [offset, setOffset] = useState(0);
   const [selected, select] = useState(route.thread);
-  const [draft, compose] = useState<Compose>();
+  const [draft, compose] = useState<Compose | undefined>(
+    route.compose ? { mode: "new" } : undefined,
+  );
+  const [searching, setSearching] = useState(!!route.query);
+  const [filtering, setFiltering] = useState(false);
   const rows = useRows<Preview>("search_threads", { query, filter, offset });
   function reset() {
     setOffset(0);
@@ -274,63 +297,113 @@ export function Inbox() {
     <div className={"inbox " + (selected ? "reading" : "")}>
       <div className="list">
         <div className="list-top stack">
-          <div className="line">
+          <div className="flex items-center gap-2">
+            <h1 className="mr-auto">Inbox</h1>
             <button
-              className="primary"
+              className="icon-button"
+              aria-label="Search threads"
+              title="Search threads"
+              aria-expanded={searching}
+              onClick={() => {
+                if (searching) {
+                  setQuery("");
+                  reset();
+                }
+                setSearching(!searching);
+              }}
+            >
+              <Search />
+            </button>
+            <button
+              className="icon-button"
+              aria-label="Show mailbox filters"
+              title="Filters and synchronization"
+              aria-expanded={filtering}
+              onClick={() => setFiltering(!filtering)}
+            >
+              <SlidersHorizontal />
+            </button>
+            <button
+              className="primary mobile-compose"
               onClick={() => compose({ mode: "new" })}
             >
               <PenLine />
               Compose
             </button>
-            {capture ? (
-              <button
-                className="quiet"
-                onClick={() => compose({ mode: "simulate" })}
-              >
-                Simulate mail
-              </button>
-            ) : (
-              status.reader !== "none" && (
-                <button
-                  disabled={busy}
-                  className="quiet"
-                  onClick={() => run("sync_mail")}
-                >
-                  <RefreshCw />
-                  Sync mail
-                </button>
-              )
-            )}
           </div>
-          <FieldSearch
-            label="Search threads"
-            value={query}
-            change={(q) => {
-              setQuery(q);
-              reset();
-            }}
-          />
-          <div className="line">
-            <select
-              aria-label="Filter threads"
-              value={filter}
-              onChange={(e) => {
-                setFilter(e.target.value);
+          {searching && (
+            <FieldSearch
+              label="Search threads"
+              value={query}
+              change={(q) => {
+                setQuery(q);
                 reset();
               }}
-            >
-              <option value="all">All threads</option>
-              <option value="inbox">Received</option>
-              <option value="drafts">Drafts</option>
-              <option value="sent">Sent</option>
-              <option value="attention">Needs attention</option>
-            </select>
-            {status.historyIncomplete && (
-              <small>
-                {status.reader === "none" ? "Local history" : "Partial history"}
-              </small>
-            )}
+            />
+          )}
+          <div className="tabs flex items-center gap-5">
+            {["all", "review"].map((k) => (
+              <button
+                key={k}
+                className="quiet"
+                aria-pressed={k === filter}
+                onClick={() => {
+                  setFilter(k);
+                  reset();
+                }}
+              >
+                {k === "all" ? "All" : "Needs review"}
+                {k === "review" && status.reviewCount > 0 && (
+                  <span>{status.reviewCount}</span>
+                )}
+              </button>
+            ))}
+            {filter !== "all" && filter !== "review" && <small>{filter}</small>}
           </div>
+          {filtering && (
+            <div className="line">
+              {capture ? (
+                <button
+                  className="quiet"
+                  onClick={() => compose({ mode: "simulate" })}
+                >
+                  Simulate mail
+                </button>
+              ) : (
+                status.reader !== "none" && (
+                  <button
+                    disabled={busy}
+                    className="quiet"
+                    onClick={() => run("sync_mail")}
+                  >
+                    <RefreshCw />
+                    Sync mail
+                  </button>
+                )
+              )}
+              <select
+                aria-label="Filter threads"
+                value={filter}
+                onChange={(e) => {
+                  setFilter(e.target.value);
+                  reset();
+                }}
+              >
+                <option value="all">All threads</option>
+                <option value="inbox">Received</option>
+                <option value="drafts">Drafts</option>
+                <option value="sent">Sent</option>
+                <option value="review">Needs review</option>
+              </select>
+              {status.historyIncomplete && (
+                <small>
+                  {status.reader === "none"
+                    ? "Local history"
+                    : "Partial history"}
+                </small>
+              )}
+            </div>
+          )}
         </div>
         <div className="scroll">
           {!rows?.length && (
@@ -352,7 +425,7 @@ export function Inbox() {
               onClick={() => select(row.thread)}
             >
               <span className="line">
-                <b>{peer(row)}</b>
+                <b className={row.pending ? "review-mark" : ""}>{peer(row)}</b>
                 <time>
                   {new Date(row.at).toLocaleDateString(undefined, {
                     month: "short",
@@ -422,6 +495,11 @@ export function Inbox() {
                     ? "Connect an account in Settings or try a local conversation with simulated mail."
                     : "Connect a mail reader in Settings or compose a new message."}
                 </p>
+                {capture && (
+                  <button onClick={() => compose({ mode: "simulate" })}>
+                    Simulate message
+                  </button>
+                )}{" "}
                 <button onClick={() => go({ page: "Settings" })}>
                   Open Settings
                 </button>

@@ -125,6 +125,10 @@ public sealed partial class Mailbox : IDisposable
         email = db.Address,
         live = Live,
         enabled = Config.Enabled,
+        agentPaused = Config.Paused,
+        autoSend = Config.AutoSend,
+        reviewCount = db.Use(c => c.Messages.Where(m => m.State == "Draft" || m.State == "Unknown" || m.State == "Failed" ||
+            c.Jobs.Any(j => j.Thread == m.Thread && j.Status == "Decision")).Select(m => m.Thread).Distinct().Count()),
         paused = Paused,
         ai = Config.Ai,
         reader = Reader,
@@ -184,8 +188,8 @@ public sealed partial class Mailbox : IDisposable
         return db.Use(c =>
         {
             var matches = c.Messages.Where(m => filter == "all" || m.Direction == filter ||
-                (filter == "attention" && (m.State == "Unknown" || m.State == "Failed" ||
-                    c.Jobs.Any(j => j.Thread == m.Thread && j.Status == "Decision"))));
+                ((filter == "attention" || filter == "review") && ((filter == "review" && m.State == "Draft") || (m.State == "Unknown" || m.State == "Failed" ||
+                    c.Jobs.Any(j => j.Thread == m.Thread && j.Status == "Decision")))));
             if (query.Length > 0) matches = matches.Where(m => (m.Sender + " " + m.Recipient + " " + m.Subject + " " + m.Body).ToLower().Contains(query.ToLower()));
             return c.Messages.Where(m => matches.Any(x => x.Thread == m.Thread) &&
                 !c.Messages.Any(x => x.Thread == m.Thread && (x.At > m.At || (x.At == m.At && EF.Property<long>(x, "Sequence") > EF.Property<long>(m, "Sequence")))))
