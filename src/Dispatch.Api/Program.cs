@@ -63,7 +63,9 @@ var app = builder.Build();
 _ = app.Services.GetRequiredService<Mailbox>();
 var owner = app.Services.GetRequiredService<LocalAccess>();
 var launchUrl = uiOrigin.TrimEnd('/') + "/#pair=" + owner.Bootstrap;
-var launchFile = Path.Combine(root, "owner-launch.txt"); File.WriteAllText(launchFile, launchUrl);
+var launchFile = Path.Combine(root, "owner-launch.txt");
+var browserFile = Path.Combine(root, "owner-launch.html");
+File.WriteAllText(launchFile, launchUrl);
 if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(launchFile, UnixFileMode.UserRead | UnixFileMode.UserWrite);
 
 app.Use(async (ctx, next) =>
@@ -103,7 +105,13 @@ app.MapGet("/alive", () => Results.Ok());
 app.MapPost("/session", (JsonElement body, HttpContext ctx, LocalAccess access) =>
 {
     if(ctx.Request.IsHttps) {remote!.Login(Rules.Required(body,"token",256),ctx.Response);return Results.Ok(new {paired=true});}
-    access.Pair(Rules.Required(body, "token", 256), ctx.Response); if(owner.Bootstrap=="") File.Delete(launchFile); return Results.Ok(new { paired = true });
+    access.Pair(Rules.Required(body, "token", 256), ctx.Response);
+    if (owner.Bootstrap == "")
+    {
+        File.Delete(launchFile);
+        File.Delete(browserFile);
+    }
+    return Results.Ok(new { paired = true });
 });
 
 app.MapPost("/session/logout", (HttpContext ctx) => {
@@ -184,7 +192,24 @@ app.Lifetime.ApplicationStarted.Register(() =>
             app.Lifetime.StopApplication();
         }
     }
-    else if (!noBrowser) try { Process.Start(new ProcessStartInfo(launchUrl) { UseShellExecute = true }); } catch { app.Logger.LogWarning("Open the private owner-launch.txt link manually to pair the browser."); }
+    else if (!noBrowser)
+    {
+        // Opening the URL directly can expose the fragment in shell or browser arguments.
+        // Give the OS only a local filename. The private directory also holds owner-launch.txt.
+        try
+        {
+            var escaped = System.Net.WebUtility.HtmlEncode(launchUrl);
+            File.WriteAllText(browserFile, $"""
+                <!doctype html><meta name="referrer" content="no-referrer">
+                <meta http-equiv="refresh" content="0;url={escaped}">
+                <title>Opening Dispatch</title>
+                """);
+            if (!OperatingSystem.IsWindows())
+                File.SetUnixFileMode(browserFile, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            Process.Start(new ProcessStartInfo(browserFile) { UseShellExecute = true });
+        }
+        catch { app.Logger.LogWarning("Open the private owner-launch.txt link manually to pair the browser."); }
+    }
 #endif
 });
 await app.RunAsync();

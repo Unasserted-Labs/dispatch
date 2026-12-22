@@ -35,5 +35,6 @@ export async function windowCommand(command: "expand" | "close") {
 
   // FRAME allows one outstanding command per document.
   await desktopMounted();
-  await frame.call(command);
+  if ((await frame.call(command)) !== "ok")
+    throw new Error("The desktop window did not respond. Try again.");
 }

@@ -1,8 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
-    <PackageReference Include="UnassertedLabs.Frame" Version="[0.1.0-dev.3]" />
-    <PackageReference Include="UnassertedLabs.Frame.PhotinoX" Version="[0.1.0-dev.3]" />
-    <PackageReference Include="UnassertedLabs.Frame.Tray" Version="[0.1.0-dev.3]" />
+    <PackageReference Include="UnassertedLabs.Frame" Version="[0.1.0-dev.4]" />
+    <PackageReference Include="UnassertedLabs.Frame.PhotinoX" Version="[0.1.0-dev.4]" />
+    <PackageReference Include="UnassertedLabs.Frame.Tray" Version="[0.1.0-dev.4]" />
     <EmbeddedResource Include="dispatch.ico" />
   </ItemGroup>
 </Project>
