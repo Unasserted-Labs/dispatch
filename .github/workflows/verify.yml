@@ -87,7 +87,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-0 x11-utils x11-xserver-utils xvfb xauth
+          sudo apt-get install -y libwebkit2gtk-4.1-0 libnotify4 libnotify-bin x11-utils x11-xserver-utils xvfb xauth
           xvfb-run -a -s "-screen 0 1600x1100x24" bash tests/desktop-smoke.sh artifacts/linux-x64/Dispatch
       - uses: actions/upload-artifact@v4
         with:
@@ -133,7 +133,7 @@ jobs:
 
   mac:
     name: macOS Apple silicon standalone and restart
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4

@@ -12,7 +12,7 @@ for _ in {1..60}; do
   [[ -n "$window" ]] && break
   sleep 1
 done
-[[ -n "$window" ]] || { tail -10 "$data/host.log"; exit 1; }
+[[ -n "$window" ]] || { sed -E 's/(pair=)[[:xdigit:]]+/\1[redacted]/g' "$data/host.log"; exit 1; }
 sleep 4
 xkill -id "$window"
 sleep 3

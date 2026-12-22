@@ -44,4 +44,12 @@ To verify, run the Vite production build, embed it in the Release API with -p:Di
 
 Packaged Dispatch starts the host and opens Photino. Use --browser for the system browser or --no-browser for a local headless owner process. The tray menu opens the inbox, opens /focus/review for the most recent pending conversation, or quits the host. Alerts contain no sender or content. Opening a window issues a fresh one-minute pairing secret on a private stdin pipe. Closing a window leaves ASP.NET and mail processing alive. The native bridge recognizes only expand and close. Use the browser for OAuth if a provider disallows embedded sign-in.
 
-Windows requires WebView2. Linux needs WebKitGTK 4.1, GTK 3, a graphical desktop with legacy status icons and notify-send for notifications. macOS uses WebKit and an AppKit status menu via osascript. On desktops without a tray, stop the host from its terminal. Test Linux with xvfb-run -a bash tests/desktop-smoke.sh /path/to/Dispatch.
+Windows requires WebView2. Linux needs WebKitGTK 4.1, GTK 3, libnotify.so.4, a graphical desktop with legacy status icons and notify-send for notifications. On Ubuntu install libwebkit2gtk-4.1-0, libnotify4 and libnotify-bin. macOS uses WebKit and an AppKit status menu via osascript. On desktops without a tray, stop the host from its terminal. Test Linux with xvfb-run -a bash tests/desktop-smoke.sh /path/to/Dispatch.
+
+## 8. Remote owner
+
+RemoteOwner adds an opt-in second listener with HTTPS, an exact origin and a private owner key. The local owner pairing flow and MCP stay on loopback. The browser uses a separate secure cookie for remote sessions. See [deployment](server.md) and tests/server.py for configuration and negative tests.
+
+## 9. Distribution
+
+The publish scripts compile the React app, embed the dist directory in the API and produce a self-contained executable. Native tray and webview dependencies still come from the operating system. GitHub Actions runs the contract and browser suites, publishes platform ZIP files, and exercises a real Linux window, PostgreSQL database and HTTPS container. The macOS job runs the headless executable. Verify native menus, OAuth and notifications with a test account and the target OS before distribution.
