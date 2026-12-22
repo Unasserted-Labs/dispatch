@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
-  <PropertyGroup><UserSecretsId>unasserted-dispatch-mailbox-v1</UserSecretsId></PropertyGroup>
+  <PropertyGroup><ServerGarbageCollection>false</ServerGarbageCollection><UserSecretsId>unasserted-dispatch-mailbox-v1</UserSecretsId></PropertyGroup>
   <PropertyGroup Condition="'$(DispatchStandalone)' == 'true'">
     <AssemblyName>Dispatch</AssemblyName><PublishSingleFile>true</PublishSingleFile>
     <SelfContained>true</SelfContained><IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
@@ -8,6 +8,7 @@
   <ItemGroup>
     <ProjectReference Include="../Dispatch.Application/Dispatch.Application.csproj" />
     <ProjectReference Include="../Dispatch.Mcp/Dispatch.Mcp.csproj" />
+    <ProjectReference Include="../Dispatch.Desktop/Dispatch.Desktop.csproj" />
   </ItemGroup>
   <ItemGroup Condition="'$(DispatchStandalone)' == 'true' Or '$(DispatchEmbedUi)' == 'true'">
     <EmbeddedResource Include="../Dispatch.Web/dist/**/*" LogicalName="DispatchUi/%(RecursiveDir)%(Filename)%(Extension)" />

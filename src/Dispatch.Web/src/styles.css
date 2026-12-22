@@ -1021,3 +1021,12 @@ button.primary:hover:not(:disabled) {
 }
 .list-top h1 {margin-right:auto}
 .tabs button.quiet {border-inline:0;border-top:0}
+.focused {height:100dvh;width:min(100%,760px);margin:auto}
+.focused header {padding:12px 18px;border-bottom:1px solid var(--line)}
+.focused header small {margin-left:auto}
+.focused .back {display:none}
+.focused .reader {padding:22px 28px}
+.focused .reader h2 {font-size:32px}
+.focused .letter {padding:18px 0}
+.focused .letter .prose {margin:14px 0}
+.focused .tools {padding:10px 0}

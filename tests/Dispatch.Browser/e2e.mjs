@@ -181,6 +181,16 @@ try {
   await click("Reply");
   await fill("Message", "Yes, your order will be ready on Friday morning.");
   await click("Save draft", dialog());
+  const focus = await context.newPage();
+  await focus.goto(origin + "/focus/review");
+  await focus.getByRole("heading", { name: "Shipping question" }).waitFor();
+  assert.equal(await focus.locator("nav").count(), 0);
+  await focus.setViewportSize({ width: 550, height: 710 });
+  await focus.screenshot({ path: path.join(output, "focus.png") });
+  await focus.getByRole("button", { name: "Expand" }).click();
+  await focus.getByRole("navigation").waitFor();
+  await focus.getByRole("heading", { name: "Shipping question" }).waitFor();
+  await focus.close();
   await click("Capture locally");
   await page
     .locator("article")

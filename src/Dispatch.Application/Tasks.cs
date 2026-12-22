@@ -94,6 +94,7 @@ public sealed partial class Mailbox
         return TaskDetails(id);
     }
 
+    public event Action? ReviewReady;
     void Finish(string id, string status, string result)
     {
         var row = Job(id);
@@ -105,5 +106,10 @@ public sealed partial class Mailbox
             db.Use(c => c.Jobs.Where(j => j.Id == id).ExecuteUpdate(u => u.SetProperty(j => j.Status, status).SetProperty(j => j.Result, result).SetProperty(j => j.Instruction, "")));
             db.Log(actor, status, result, thread, id);
         });
+        if (status is "Decision" or "Draft" or "Unknown" or "Failed")
+        {
+            try { ReviewReady?.Invoke(); }
+            catch { /* Notification failures never change the persisted outcome. */ }
+        }
     }
 }

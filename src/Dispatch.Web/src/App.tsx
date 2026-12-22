@@ -33,7 +33,7 @@ import {
   type Contact,
 } from "./shared";
 import { Modal } from "./Modal";
-import { Inbox } from "./Inbox";
+import { Inbox, Focused } from "./Inbox";
 import { Contacts } from "./Contacts";
 import { Settings } from "./Settings";
 import { Agent } from "./Agent";
@@ -182,6 +182,7 @@ function Activity() {
 }
 
 export default function App() {
+  const [focus, setFocus] = useState(location.pathname === "/focus/review");
   const [status, setStatus] = useState<Status>();
   const [route, setRoute] = useState<Route>({ page: "Inbox" });
   const [revision, setRevision] = useState(0);
@@ -204,6 +205,10 @@ export default function App() {
   const notify = (text: string) => setNotice({ text });
   function go(next: Route) {
     setNotice(undefined);
+    if (focus) {
+      setFocus(false);
+      history.replaceState(null, "", "/");
+    }
     setRoute(next);
   }
   const refresh = useCallback(async () => {
@@ -295,123 +300,134 @@ export default function App() {
       }}
       key={id}
     >
-      <div className={"shell " + (collapsed ? "compact-rail" : "")}>
-        <aside>
-          <button
-            className="primary compose"
-            title="Compose"
-            aria-label="Compose"
-            onClick={() => go({ page: "Inbox", compose: true })}
-          >
-            <Feather />
-            <span>Compose</span>
-          </button>
-          <nav aria-label="Mailbox">
-            {sections.map((page) => {
-              const Icon = pages[page];
-              return (
-                <button
-                  key={page}
-                  aria-label={page}
-                  title={page}
-                  aria-current={route.page === page ? "page" : undefined}
-                  onClick={() => go({ page })}
-                >
-                  <Icon />
-                  <span>
-                    {page}
-                    {page === "Settings" && status.setupRequest ? " •" : ""}
+      {focus ? (
+        <Focused expand={(thread) => go({ page: "Inbox", thread })} />
+      ) : (
+        <div className={"shell " + (collapsed ? "compact-rail" : "")}>
+          <aside>
+            <button
+              className="primary compose"
+              title="Compose"
+              aria-label="Compose"
+              onClick={() => go({ page: "Inbox", compose: true })}
+            >
+              <Feather />
+              <span>Compose</span>
+            </button>
+            <nav aria-label="Mailbox">
+              {sections.map((page) => {
+                const Icon = pages[page];
+                return (
+                  <button
+                    key={page}
+                    aria-label={page}
+                    title={page}
+                    aria-current={route.page === page ? "page" : undefined}
+                    onClick={() => go({ page })}
+                  >
+                    <Icon />
+                    <span>
+                      {page}
+                      {page === "Settings" && status.setupRequest ? " •" : ""}
+                    </span>
+                  </button>
+                );
+              })}
+            </nav>
+            <button
+              className="account"
+              onClick={() => go({ page: "Settings" })}
+            >
+              <span className="avatar">{status.email[0]}</span>
+              <span title={status.email}>{status.email}</span>
+            </button>
+          </aside>
+          <main>
+            <header className="bar">
+              <div className="brand">
+                <img src="/favicon.svg" alt="" />
+                Dispatch
+              </div>
+              <button
+                className="icon-button rail-toggle"
+                title="Toggle sidebar"
+                aria-label="Toggle sidebar"
+                aria-expanded={!collapsed}
+                onClick={() => {
+                  setCollapsed(!collapsed);
+                  localStorage.setItem("rail", collapsed ? "full" : "compact");
+                }}
+              >
+                <PanelLeft />
+              </button>
+              {route.page !== "Inbox" && <h1>{route.page}</h1>}
+              <button
+                className="finder"
+                aria-label="Search Dispatch"
+                onClick={() => setFind(true)}
+              >
+                <Search />
+                <span>Search</span>
+                <kbd>
+                  {navigator.platform.includes("Mac") ? "⌘ K" : "Ctrl K"}
+                </kbd>
+              </button>
+              <button
+                className="agent-state quiet"
+                onClick={() => go({ page: "Agent" })}
+              >
+                {status.paused || status.agentPaused
+                  ? "Agent paused"
+                  : status.enabled
+                    ? "Agent running"
+                    : "Agent off"}
+                {status.enabled && (
+                  <span className="text-graphite">
+                    {status.autoSend ? "Automatic replies" : "Draft only"}
                   </span>
-                </button>
-              );
-            })}
-          </nav>
-          <button className="account" onClick={() => go({ page: "Settings" })}>
-            <span className="avatar">{status.email[0]}</span>
-            <span title={status.email}>{status.email}</span>
-          </button>
-        </aside>
-        <main>
-          <header className="bar">
-            <div className="brand">
-              <img src="/favicon.svg" alt="" />
-              Dispatch
-            </div>
-            <button
-              className="icon-button rail-toggle"
-              title="Toggle sidebar"
-              aria-label="Toggle sidebar"
-              aria-expanded={!collapsed}
-              onClick={() => {
-                setCollapsed(!collapsed);
-                localStorage.setItem("rail", collapsed ? "full" : "compact");
-              }}
-            >
-              <PanelLeft />
-            </button>
-            {route.page !== "Inbox" && <h1>{route.page}</h1>}
-            <button
-              className="finder"
-              aria-label="Search Dispatch"
-              onClick={() => setFind(true)}
-            >
-              <Search />
-              <span>Search</span>
-              <kbd>{navigator.platform.includes("Mac") ? "⌘ K" : "Ctrl K"}</kbd>
-            </button>
-            <button
-              className="agent-state quiet"
-              onClick={() => go({ page: "Agent" })}
-            >
-              {status.paused || status.agentPaused
-                ? "Agent paused"
-                : status.enabled
-                  ? "Agent running"
-                  : "Agent off"}
-              {status.enabled && (
-                <span className="text-graphite">
-                  {status.autoSend ? "Automatic replies" : "Draft only"}
-                </span>
-              )}
-            </button>
-            <span className="mobile-account">{status.email}</span>
-            <span className={"indicator " + (status.live ? "warning" : "")}>
-              {status.live ? "Live delivery" : "Local capture"}
-            </span>
-            <button
-              disabled={busy}
-              className="quiet"
-              onClick={() => run("set_pause", { paused: !status.paused })}
-              title={status.paused ? "Resume submissions" : "Pause submissions"}
-            >
-              {status.paused ? (
-                <>
-                  <Play />
-                  Paused
-                </>
-              ) : (
-                <>
-                  <Pause />
-                  Pause
-                </>
-              )}
-            </button>
-            <button
-              disabled={busy}
-              className="icon-button"
-              aria-label="Refresh mailbox"
-              title="Refresh mailbox"
-              onClick={() => {
-                setNotice(undefined);
-                refresh().catch(report);
-              }}
-            >
-              <RefreshCw className={busy ? "spin" : ""} />
-            </button>
-          </header>
-          <View key={JSON.stringify(route)} />
-        </main>
-      </div>
+                )}
+              </button>
+              <span className="mobile-account">{status.email}</span>
+              <span className={"indicator " + (status.live ? "warning" : "")}>
+                {status.live ? "Live delivery" : "Local capture"}
+              </span>
+              <button
+                disabled={busy}
+                className="quiet"
+                onClick={() => run("set_pause", { paused: !status.paused })}
+                title={
+                  status.paused ? "Resume submissions" : "Pause submissions"
+                }
+              >
+                {status.paused ? (
+                  <>
+                    <Play />
+                    Paused
+                  </>
+                ) : (
+                  <>
+                    <Pause />
+                    Pause
+                  </>
+                )}
+              </button>
+              <button
+                disabled={busy}
+                className="icon-button"
+                aria-label="Refresh mailbox"
+                title="Refresh mailbox"
+                onClick={() => {
+                  setNotice(undefined);
+                  refresh().catch(report);
+                }}
+              >
+                <RefreshCw className={busy ? "spin" : ""} />
+              </button>
+            </header>
+            <View key={JSON.stringify(route)} />
+          </main>
+        </div>
+      )}
       {find && <QuickFind close={() => setFind(false)} />}
       {notice && (
         <div

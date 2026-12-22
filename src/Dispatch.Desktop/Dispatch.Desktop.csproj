@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <PackageReference Include="Photino.NET" Version="4.0.16" />
+    <EmbeddedResource Include="dispatch.ico" />
+  </ItemGroup>
+</Project>

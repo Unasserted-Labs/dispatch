@@ -8,9 +8,21 @@ using Dispatch.Security;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.StaticFiles;
 
+if (args.Contains("--window"))
+{
+    if(OperatingSystem.IsWindows())
+    {
+        var renderer = new Thread(Dispatch.Desktop.DesktopHost.Render);
+        renderer.SetApartmentState(ApartmentState.STA);
+        renderer.Start();
+        renderer.Join();
+    }
+    else Dispatch.Desktop.DesktopHost.Render();
+    return;
+}
 if (args.Contains("--mcp")) { await Dispatch.Integrations.DispatchMcp.Run(args); return; }
 var noBrowser = args.Contains("--no-browser");
-var builder = WebApplication.CreateBuilder(args.Where(a => a != "--no-browser").ToArray());
+var builder = WebApplication.CreateBuilder(args.Where(a => a is not ("--no-browser" or "--desktop" or "--browser")).ToArray());
 noBrowser |= builder.Configuration.GetValue<bool>("Dispatch:NoBrowser");
 
 builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning); // OAuth query strings and message bodies must not enter request logs.
@@ -80,7 +92,7 @@ app.MapGet("/health", () => new { status = "ok" });
 app.MapGet("/alive", () => Results.Ok());
 app.MapPost("/session", (JsonElement body, HttpContext ctx, LocalAccess access) =>
 {
-    access.Pair(Rules.Required(body, "token", 256), ctx.Response); File.Delete(launchFile); return Results.Ok(new { paired = true });
+    access.Pair(Rules.Required(body, "token", 256), ctx.Response); if(owner.Bootstrap=="") File.Delete(launchFile); return Results.Ok(new { paired = true });
 });
 
 app.MapPost("/api/action", async (JsonElement body, HttpContext ctx, LocalAccess access, Mailbox mailbox, CancellationToken ct) =>
@@ -115,10 +127,14 @@ app.MapFallback("/{**path}", async (HttpContext ctx) =>
     ctx.Response.ContentType = type;
     await using var stream = assembly.GetManifestResourceStream(resource)!; await stream.CopyToAsync(ctx.Response.Body, ctx.RequestAborted);
 });
+var desktopMode = !noBrowser && !args.Contains("--browser") && (args.Contains("--desktop") || assembly.GetName().Name=="Dispatch");
+using var desktop = desktopMode ? new Dispatch.Desktop.DesktopHost(owner.IssueWindow,uiOrigin,app.Lifetime.StopApplication) : null;
+if(desktop!=null) app.Services.GetRequiredService<Mailbox>().ReviewReady += desktop.Review;
 app.Lifetime.ApplicationStarted.Register(() =>
 {
     Console.WriteLine("DISPATCH_READY=" + address);
     Console.WriteLine("Private browser launch link: " + launchFile);
-    if (!noBrowser) try { Process.Start(new ProcessStartInfo(launchUrl) { UseShellExecute = true }); } catch { app.Logger.LogWarning("Open the private owner-launch.txt link manually to pair the browser."); }
+    if (desktop != null) desktop.Start();
+    else if (!noBrowser) try { Process.Start(new ProcessStartInfo(launchUrl) { UseShellExecute = true }); } catch { app.Logger.LogWarning("Open the private owner-launch.txt link manually to pair the browser."); }
 });
 await app.RunAsync();

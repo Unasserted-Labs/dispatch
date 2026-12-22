@@ -1,6 +1,8 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import {
   ArrowLeft,
+  Maximize2,
+  X,
   Search,
   SlidersHorizontal,
   Inbox as Tray,
@@ -526,5 +528,70 @@ export function Inbox() {
         />
       )}
     </div>
+  );
+}
+
+function windowCommand(message: "expand" | "close") {
+  const bridge = (
+    window as unknown as {
+      external?: { sendMessage?: (message: string) => void };
+    }
+  ).external;
+  if (bridge?.sendMessage) bridge.sendMessage(message);
+  else if (message === "close") window.close();
+}
+
+export function Focused({ expand }: { expand: (thread?: string) => void }) {
+  const { status } = useClient();
+  const rows = useRows<Preview>("search_threads", { filter: "review" });
+  const [selected, select] = useState(
+    new URLSearchParams(location.search).get("thread") || undefined,
+  );
+  const [draft, compose] = useState<Compose>();
+  const thread = selected || rows?.[0]?.thread;
+  useEffect(() => { if(thread && !selected) select(thread); },[thread, selected]);
+  const full = () => {
+    windowCommand("expand");
+    expand(thread);
+  };
+  return (
+    <main className="focused">
+      <header className="flex items-center gap-3">
+        <img width="26" src="/favicon.svg" alt="" />
+        <strong className="text-xl tracking-tight">Dispatch</strong>
+        <small className="ml-auto">
+          {status.paused
+            ? "Paused"
+            : !status.live
+              ? "Local capture"
+              : status.autoSend && status.enabled && !status.agentPaused
+                ? "Live · Automatic"
+                : "Live · Manual"}
+        </small>
+        <button
+          className="icon-button"
+          title="Expand"
+          aria-label="Expand"
+          onClick={full}
+        >
+          <Maximize2 />
+        </button>
+        <button
+          className="icon-button"
+          aria-label="Close"
+          onClick={() => windowCommand("close")}
+        >
+          <X />
+        </button>
+      </header>
+      {thread ? (
+        <Reader key={thread} thread={thread} compose={compose} back={full} />
+      ) : (
+        <Empty title={rows ? "Nothing needs review" : "Opening…"} />
+      )}
+      {draft && (
+        <Composer {...draft} close={() => compose(undefined)} open={select} />
+      )}
+    </main>
   );
 }

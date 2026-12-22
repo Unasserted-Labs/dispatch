@@ -39,3 +39,9 @@ A single agent policy per active mailbox handles immediate, delayed and explicit
 Dispatch.Web/src/studio.css defines Tailwind theme tokens and locally bundled fonts. styles.css applies the shared desktop and narrow layouts. App.tsx owns the shell and refreshes the paired owner's mailbox. Inbox.tsx composes a conversation list and reader. The review filter includes drafts, delivery problems and explicit agent decisions. Capture vs live delivery and automation vs draft-only are separate settings. Ctrl+K finds threads, contacts and views.
 
 To verify, run the Vite production build, embed it in the Release API with -p:DispatchEmbedUi=true and run npm --prefix tests/Dispatch.Browser test with Playwright Chromium installed. The browser suite writes screenshots under its test-results directory.
+
+## 7. Desktop
+
+Packaged Dispatch starts the host and opens Photino. Use --browser for the system browser or --no-browser for a local headless owner process. The tray menu opens the inbox, opens /focus/review for the most recent pending conversation, or quits the host. Alerts contain no sender or content. Opening a window issues a fresh one-minute pairing secret on a private stdin pipe. Closing a window leaves ASP.NET and mail processing alive. The native bridge recognizes only expand and close. Use the browser for OAuth if a provider disallows embedded sign-in.
+
+Windows requires WebView2. Linux needs WebKitGTK 4.1, GTK 3, a graphical desktop with legacy status icons and notify-send for notifications. macOS uses WebKit and an AppKit status menu via osascript. On desktops without a tray, stop the host from its terminal. Test Linux with xvfb-run -a bash tests/desktop-smoke.sh /path/to/Dispatch.

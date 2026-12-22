@@ -8,4 +8,5 @@
   <Project Path="src/Dispatch.Agents/Dispatch.Agents.csproj" />
   <Project Path="src/Dispatch.Application/Dispatch.Application.csproj" />
   <Project Path="src/Dispatch.Mcp/Dispatch.Mcp.csproj" />
+  <Project Path="src/Dispatch.Desktop/Dispatch.Desktop.csproj" />
 </Solution>
