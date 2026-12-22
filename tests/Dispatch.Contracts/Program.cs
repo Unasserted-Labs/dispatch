@@ -5,6 +5,7 @@ using Dispatch.Domain;
 using Dispatch.Mail;
 using Microsoft.AspNetCore.DataProtection;
 
+await RuntimeTests.Run();
 await AdapterTests.Run();
 await InFlightTests.Run();
 await GmailTests.Run();

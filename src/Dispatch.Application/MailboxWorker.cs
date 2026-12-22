@@ -53,13 +53,13 @@ public sealed partial class Mailbox
         return new(Config.Instructions, instruction, row.Subject, body);
     }
 
-    // Permit a single bounded proposal. Free text can only become a local draft.
-    static async Task<Proposal> Propose(IAIProvider model, AgentInput input, CancellationToken ct)
+    static readonly IAgentRuntime Runtime = new MicrosoftAgentRuntime();
+    static async Task<Proposal> Propose(IAIProvider model, AgentInput input, CancellationToken ct, Func<CancellationToken,Task<string?>>? history = null)
     {
         if (input.Body.Length > 8000 || Risk.NeedsReview(input)) return new("Decision", "Requires owner review");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(50));
-        var proposal = await model.Propose(input, timeout.Token);
+        var proposal = await Runtime.Execute(model,input,history,timeout.Token);
         if (proposal.Body.Length is < 1 or > 8000 || string.IsNullOrWhiteSpace(proposal.Body) ||
             proposal.Action is not ("Decision" or "Draft" or "Reply")) return new("Decision", "Invalid proposal");
         return model.SupportsActions ? proposal : proposal with { Action = "Draft" };
@@ -177,7 +177,22 @@ public sealed partial class Mailbox
         Proposal proposal;
         // A grant can be revoked, a task cancelled or the mailbox changed during inference.
         gate.Release();
-        try { proposal = await Propose(model, context, ct); }
+        async Task<string?> History(CancellationToken token)
+        {
+            await gate.WaitAsync(token);
+            try
+            {
+                if(original!=db || !db.Use(c=>c.Jobs.Any(j=>j.Id==id && j.Status=="Running")) || !Valid(Job(id))) return null;
+                var anchor = Message(job.Anchor);
+                var data = db.Use(c=>c.Messages.Where(m=>m.Thread==thread && m.Id!=anchor.Id && m.Direction!="drafts"
+                        && (m.Sender==anchor.Sender || m.Recipient==anchor.Sender))
+                    .OrderByDescending(m=>m.At).Take(4).Select(m=>new { m.Direction, body=m.Body.Substring(0,1000) }).ToArray());
+                if(data.Length==0 || data.Any(m=>Risk.NeedsReview(context with {Body=m.body})) || !Budget()) return null;
+                return JsonSerializer.Serialize(data);
+            }
+            finally { gate.Release(); }
+        }
+        try { proposal = await Propose(model, context, ct, History); }
         finally { await gate.WaitAsync(CancellationToken.None); actor = "runner"; }
         if (original != db || db.Use(c => c.Jobs.Where(j => j.Id == id).Select(j => j.Status).SingleOrDefault()) != "Running") return;
         if (Paused || Config.Paused) { Hold(id, "Paused", 1000); return; }

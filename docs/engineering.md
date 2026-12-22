@@ -27,3 +27,9 @@ MailboxWorker.Tick runs once at startup. Sync calls the configured reader, norma
 Draft creation and its job reference commit together. Submit atomically claims the draft and commits Submitting before any provider call. Only the thread and its original peer determine the recipient for automatic mail. A lost acknowledgement becomes Unknown. Sent evidence can reconcile it, but there is no blind retry. Restart recovery cancels interrupted reasoning and preserves uncertain delivery for inspection.
 
 One bounded channel coalesces change notifications. Between operations the worker sleeps until the earliest of sync, cleanup, and job due time. Jobs survive process restarts in the database. All four stages share one serialized worker per active mailbox, so a slow provider can delay subsequent work. Use tests/agent.py and InFlightTests.cs to see timing, restarts and revocation during inference.
+
+## 4. Agent execution
+
+MicrosoftAgentRuntime constructs a fresh ChatClientAgent for each task. ProposalClient adapts the existing provider contract to IChatClient, keeping provider-specific billing and structured responses intact. The only function exposed is GetThread. The model may request it once, without specifying any identifiers. Dispatch rechecks the job, limits history to four short messages with the same peer, checks the hourly budget again and lets the framework run one more turn. Replies using this extra context always require review. Preview and text-only models have no history access.
+
+A single agent policy per active mailbox handles immediate, delayed and explicitly delegated jobs. Agent settings contain Markdown instructions. Changing instructions invalidates stale jobs. The model has no tool to send messages. External MCP clients can operate independently of this agent and are constrained by their grants.

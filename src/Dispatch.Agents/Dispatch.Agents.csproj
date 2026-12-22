@@ -9,5 +9,6 @@
     <ProjectReference Include="../Dispatch.Persistence/Dispatch.Persistence.csproj" />
     <PackageReference Include="Microsoft.IdentityModel.Protocols.OpenIdConnect" Version="8.15.0" />
     <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="8.15.0" />
+    <PackageReference Include="Microsoft.Agents.AI" Version="1.29.0" />
   </ItemGroup>
 </Project>
