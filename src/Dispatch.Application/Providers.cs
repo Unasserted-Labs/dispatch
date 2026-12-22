@@ -51,7 +51,7 @@ public sealed partial class Mailbox
                 db.Log("owner", "sign-in", "ChatGPT identity connected. Select a model before use.");
             }
         }
-        finally { gate.Release(); }
+        finally { gate.Release(); Wake(); }
     }
     async Task<object> DisconnectChat(CancellationToken ct)
     {

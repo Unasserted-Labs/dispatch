@@ -109,7 +109,15 @@ public sealed partial class Mailbox : IDisposable
             db.Log(actor, "denied", Scope(op) == null ? "Owner operation denied" : op);
             throw;
         }
-        finally { caller = null; actor = "owner"; gate.Release(); }
+        finally
+        {
+            caller = null;
+            actor = "owner";
+            gate.Release();
+            if (op is "create_mailbox" or "select_mailbox" or "capture_inbound" or "assign_task" or "sync_mail" or
+                "configure_mail" or "configure_agent" or "set_pause" or "resume_agent" or "pause_agent" or "set_schedule" or "cancel_task")
+                Wake();
+        }
     }
     object Status() => new
     {

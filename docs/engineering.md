@@ -19,3 +19,11 @@ dotnet ef migrations add ChangePostgres --context PostgresContext -o Migrations/
 ```
 
 Run python tests/verify.py after a Release build. Repeat with DISPATCH_TEST_POSTGRES set to a disposable server connection without Database. Tests create randomly named databases and require create database permission. Use an ephemeral server.
+
+## 3. Worker loop
+
+MailboxWorker.Tick runs once at startup. Sync calls the configured reader, normalizes messages and stores each page with its checkpoint. Import checks duplicates and restrictions before Trigger queues inbound or scheduled work. The worker takes a due job, checks the current grants and conversation, claims the queued row and releases the mailbox gate during inference. It checks everything again after inference. A changed thread, mailbox, policy, pause or revoked grant can still block execution.
+
+Draft creation and its job reference commit together. Submit atomically claims the draft and commits Submitting before any provider call. Only the thread and its original peer determine the recipient for automatic mail. A lost acknowledgement becomes Unknown. Sent evidence can reconcile it, but there is no blind retry. Restart recovery cancels interrupted reasoning and preserves uncertain delivery for inspection.
+
+One bounded channel coalesces change notifications. Between operations the worker sleeps until the earliest of sync, cleanup, and job due time. Jobs survive process restarts in the database. All four stages share one serialized worker per active mailbox, so a slow provider can delay subsequent work. Use tests/agent.py and InFlightTests.cs to see timing, restarts and revocation during inference.

@@ -1,3 +1,4 @@
+using System.Threading.Channels;
 using Dispatch.Agents;
 using Dispatch.Domain;
 using System.Text.Json;
@@ -9,12 +10,11 @@ public sealed class MailboxWorker(Mailbox mailbox, ILogger<MailboxWorker> log) :
 {
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
-        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(500));
-        while (await timer.WaitForNextTickAsync(ct))
+        while (!ct.IsCancellationRequested)
         {
-            try { await mailbox.Tick(ct); }
+            try { await mailbox.Tick(ct); await mailbox.WaitForWork(ct); }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
-            catch (Exception error) { log.LogWarning("Worker interrupted ({Kind})", error.GetType().Name); }
+            catch (Exception error) { log.LogWarning("Worker interrupted ({Kind})", error.GetType().Name); await Task.Delay(TimeSpan.FromSeconds(5),ct); }
         }
     }
 }
@@ -22,6 +22,30 @@ public sealed class MailboxWorker(Mailbox mailbox, ILogger<MailboxWorker> log) :
 public sealed partial class Mailbox
 {
     long nextPoll, nextCleanup;
+    // A hint, never the source of truth. A wake arriving between the query and ReadAsync is retained.
+    readonly Channel<bool> changes = Channel.CreateBounded<bool>(new BoundedChannelOptions(1)
+    {
+        SingleReader = true, FullMode = BoundedChannelFullMode.DropWrite
+    });
+    void Wake() => changes.Writer.TryWrite(true);
+
+    internal async Task WaitForWork(CancellationToken ct)
+    {
+        long deadline;
+        await gate.WaitAsync(ct);
+        try
+        {
+            deadline = Reader == "none" ? nextCleanup : Math.Min(nextPoll, nextCleanup);
+            if (Running && db.Use(c => c.Jobs.Where(j => j.Status == "Queued").Min(j => (long?)j.Due)) is long due)
+                deadline = Math.Min(deadline, due);
+        }
+        finally { gate.Release(); }
+        using var timer = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timer.CancelAfter(TimeSpan.FromMilliseconds(Math.Clamp(deadline - Now, 0, 3600000)));
+        try { await changes.Reader.ReadAsync(timer.Token); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+    }
+
     AgentInput ContextFor(string message, string instruction)
     {
         var row = Message(message);
@@ -174,8 +198,12 @@ public sealed partial class Mailbox
         }
         ct.ThrowIfCancellationRequested();
         if (!Valid(job)) { Finish(id, "Cancelled", "Thread or permission changed before submission"); return; }
-        var draft = Draft(JsonSerializer.SerializeToElement(new { thread, body = proposal.Body }));
-        db.Use(c => c.Jobs.Where(j => j.Id == id).ExecuteUpdate(u => u.SetProperty(j => j.Draft, draft.Id)));
+        Saved draft = null!;
+        db.Atomic(() =>
+        {
+            draft = Draft(JsonSerializer.SerializeToElement(new { thread, body = proposal.Body }));
+            db.Use(c => c.Jobs.Where(j => j.Id == id).ExecuteUpdate(u => u.SetProperty(j => j.Draft, draft.Id)));
+        });
         if (!send) { Finish(id, "Draft", "Saved for review"); return; }
         await Submit(draft.Id, true, ct, job.Mode);
         var state = Message(draft.Id).State;
