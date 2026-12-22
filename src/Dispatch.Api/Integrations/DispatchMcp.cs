@@ -41,7 +41,8 @@ public sealed class AgentBridge : IDisposable
             throw new InvalidOperationException("Create a grant in Dispatch Settings and set DISPATCH_AGENT_TOKEN.");
         http = new(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false, UseCookies = false })
         {
-            BaseAddress = uri, Timeout = TimeSpan.FromSeconds(60)
+            BaseAddress = uri,
+            Timeout = TimeSpan.FromSeconds(60)
         };
         http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
     }
@@ -80,6 +81,9 @@ public sealed class DispatchTools(AgentBridge bridge)
 
     [McpServerTool(ReadOnly = true), Description("Check connection setup. Enter secrets and grant OAuth access only in local Settings.")]
     public Task<string> setup_status(CancellationToken ct) => bridge.Call(new { }, ct);
+
+    [McpServerTool, Description("Ask the owner to connect mail or ai in local Settings. Never supply credentials.")]
+    public Task<string> request_setup(string kind, CancellationToken ct) => bridge.Call(new { kind }, ct);
 
     [McpServerTool(ReadOnly = true), Description("Read a page of activity and related thread or task IDs. Offset counts records.")]
     public Task<string> get_activity(string? query = null, int offset = 0, CancellationToken ct = default) =>

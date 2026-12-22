@@ -11,10 +11,14 @@ public sealed class OpenAIProvider(HttpClient http, string model, string token, 
 
     private static readonly object Format = new
     {
-        type = "json_schema", name = "mail_proposal", strict = true,
+        type = "json_schema",
+        name = "mail_proposal",
+        strict = true,
         schema = new
         {
-            type = "object", additionalProperties = false, required = new[] { "action", "body" },
+            type = "object",
+            additionalProperties = false,
+            required = new[] { "action", "body" },
             properties = new
             {
                 action = new { type = "string", @enum = new[] { "Draft", "Reply", "Decision" } },
@@ -30,7 +34,10 @@ public sealed class OpenAIProvider(HttpClient http, string model, string token, 
         if (string.IsNullOrWhiteSpace(model)) throw new ProviderFailure("Choose a model in Settings.");
         var payload = new Dictionary<string, object>
         {
-            ["model"] = model, ["stream"] = true, ["store"] = false, ["text"] = new { format = Format },
+            ["model"] = model,
+            ["stream"] = true,
+            ["store"] = false,
+            ["text"] = new { format = Format },
             ["instructions"] = """
                 Propose one action for the current email. Reply proposes a same-thread plain text reply.
                 Draft requires human approval. Decision gives the owner a short reason for review.

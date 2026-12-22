@@ -47,13 +47,23 @@ public sealed partial class GmailSession(DispatchStore store, IDataProtectionPro
         var state = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
         var verifier = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(48));
         pending = new(state, verifier, clientId, clientSecret, send, Rules.Now + 600_000);
-        response.Cookies.Append(Cookie, state, new CookieOptions {
-            HttpOnly = true, SameSite = SameSiteMode.Lax, Path = Callback, MaxAge = TimeSpan.FromMinutes(10)
+        response.Cookies.Append(Cookie, state, new CookieOptions
+        {
+            HttpOnly = true,
+            SameSite = SameSiteMode.Lax,
+            Path = Callback,
+            MaxAge = TimeSpan.FromMinutes(10)
         });
-        var url = QueryHelpers.AddQueryString("https://accounts.google.com/o/oauth2/v2/auth", new Dictionary<string, string?> {
-            ["client_id"] = clientId, ["redirect_uri"] = address + Callback, ["response_type"] = "code",
-            ["scope"] = send ? $"{ReadScope} {SendScope}" : ReadScope, ["login_hint"] = store.Address,
-            ["access_type"] = "offline", ["prompt"] = "consent", ["state"] = state,
+        var url = QueryHelpers.AddQueryString("https://accounts.google.com/o/oauth2/v2/auth", new Dictionary<string, string?>
+        {
+            ["client_id"] = clientId,
+            ["redirect_uri"] = address + Callback,
+            ["response_type"] = "code",
+            ["scope"] = send ? $"{ReadScope} {SendScope}" : ReadScope,
+            ["login_hint"] = store.Address,
+            ["access_type"] = "offline",
+            ["prompt"] = "consent",
+            ["state"] = state,
             ["code_challenge_method"] = "S256",
             ["code_challenge"] = WebEncoders.Base64UrlEncode(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)))
         });
@@ -71,8 +81,11 @@ public sealed partial class GmailSession(DispatchStore store, IDataProtectionPro
         var code = request.Query["code"].ToString();
         if (request.Query.ContainsKey("error") || code.Length is 0 or > 8192)
             throw new DomainError("Gmail authorization was declined.", 403);
-        await Exchange(attempt.Client, attempt.Secret, attempt.Send, new() {
-            ["grant_type"] = "authorization_code", ["code"] = code, ["redirect_uri"] = address + Callback,
+        await Exchange(attempt.Client, attempt.Secret, attempt.Send, new()
+        {
+            ["grant_type"] = "authorization_code",
+            ["code"] = code,
+            ["redirect_uri"] = address + Callback,
             ["code_verifier"] = attempt.Verifier
         }, ct);
     }
@@ -120,8 +133,10 @@ public sealed partial class GmailSession(DispatchStore store, IDataProtectionPro
     {
         var saved = Saved ?? throw new DomainError("Connect Gmail in Settings.", 409);
         if (saved.Expires > Rules.Now + 60_000) return saved;
-        return await Exchange(saved.Client, saved.Secret, saved.Send, new() {
-            ["grant_type"] = "refresh_token", ["refresh_token"] = saved.Refresh
+        return await Exchange(saved.Client, saved.Secret, saved.Send, new()
+        {
+            ["grant_type"] = "refresh_token",
+            ["refresh_token"] = saved.Refresh
         }, ct);
     }
 

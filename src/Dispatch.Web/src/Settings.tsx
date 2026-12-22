@@ -466,11 +466,25 @@ function Retention() {
 }
 
 export function Settings() {
+  const { status, run } = useClient();
   const catalog = useProviders();
   const [adding, setAdding] = useState(false);
   return (
     <div className="scroll">
       <div className="content">
+        {status.setupRequest && (
+          <section className="event stack">
+            <h2>Connection requested</h2>
+            <p>
+              An MCP client requested{" "}
+              {status.setupRequest === "ai" ? "an AI" : "a mail"} connection.
+              Review the request in Activity before connecting a provider.
+            </p>
+            <button onClick={() => run("dismiss_setup")}>
+              Dismiss request
+            </button>
+          </section>
+        )}
         <Accounts adding={adding} setAdding={setAdding} />
         <Connections catalog={catalog} addMailbox={() => setAdding(true)} />
         <AIConnection catalog={catalog} />

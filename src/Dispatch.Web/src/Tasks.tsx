@@ -24,13 +24,21 @@ type Job = {
 };
 type Tryout = { action: string; body: string };
 
-function JobRow({ job, inThread }: { job: Job; inThread: boolean }) {
+function JobRow({
+  job,
+  inThread,
+  close,
+}: {
+  job: Job;
+  inThread: boolean;
+  close?: () => void;
+}) {
   const { busy, run, go } = useClient();
   const pending = ["Queued", "Running"].includes(job.status);
   return (
     <article className="event stack">
       <div className="line">
-        <b>{job.trigger}</b>
+        <b>{job.trigger.charAt(0).toUpperCase() + job.trigger.slice(1)}</b>
         <span className={job.status === "Decision" ? "warning" : "pill"}>
           {job.status}
         </span>
@@ -51,9 +59,16 @@ function JobRow({ job, inThread }: { job: Job; inThread: boolean }) {
         {pending && (
           <button
             disabled={busy}
-            onClick={() =>
-              run("cancel_task", { id: job.id }, "Cancellation requested")
-            }
+            onClick={async () => {
+              if (
+                await run(
+                  "cancel_task",
+                  { id: job.id },
+                  "Cancellation requested",
+                )
+              )
+                close?.();
+            }}
           >
             Cancel task
           </button>
@@ -61,13 +76,14 @@ function JobRow({ job, inThread }: { job: Job; inThread: boolean }) {
         {job.status === "Decision" && (
           <button
             disabled={busy}
-            onClick={() => {
+            onClick={async () => {
               if (
                 confirm(
                   "Mark this decision as reviewed? No reply will be sent.",
-                )
+                ) &&
+                (await run("resolve_task", { id: job.id }, "Decision reviewed"))
               )
-                run("resolve_task", { id: job.id }, "Decision reviewed");
+                close?.();
             }}
           >
             <Check />
@@ -76,6 +92,31 @@ function JobRow({ job, inThread }: { job: Job; inThread: boolean }) {
         )}
       </div>
     </article>
+  );
+}
+
+export function TaskLink({ id }: { id: string }) {
+  const { run, busy } = useClient();
+  const [open, setOpen] = useState<Job>();
+  return (
+    <>
+      <button
+        className="quiet"
+        disabled={busy}
+        onClick={async () => setOpen(await run<Job>("get_task", { id }))}
+      >
+        Open task <ArrowUpRight />
+      </button>
+      {open && (
+        <Modal title="Task details" onClose={() => setOpen(undefined)}>
+          <JobRow
+            job={open}
+            inThread={false}
+            close={() => setOpen(undefined)}
+          />
+        </Modal>
+      )}
+    </>
   );
 }
 
@@ -294,6 +335,17 @@ export function TaskActions({
         <ClipboardPlus />
         Assign task
       </button>
+      <button
+        className="quiet"
+        onClick={() => {
+          const tasks = document.getElementById("recent-tasks");
+          tasks?.focus();
+          tasks?.scrollIntoView();
+        }}
+      >
+        <History />
+        Recent tasks
+      </button>
       {mode && (
         <TaskDialog
           preview={mode === "preview"}
@@ -308,7 +360,9 @@ export function TaskActions({
 export function Tasks() {
   return (
     <section className="event stack">
-      <h2>Recent tasks</h2>
+      <h2 id="recent-tasks" tabIndex={-1}>
+        Recent tasks
+      </h2>
       <List />
     </section>
   );

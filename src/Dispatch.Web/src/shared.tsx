@@ -17,6 +17,7 @@ export type Status = Account & {
   ai: string;
   reader: string;
   sender: string;
+  setupRequest: string;
   historyIncomplete: boolean;
   days: number;
   sync: string;

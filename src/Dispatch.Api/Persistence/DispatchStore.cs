@@ -46,9 +46,17 @@ public sealed class DispatchStore : IDisposable
             CREATE TABLE IF NOT EXISTS contacts(email TEXT PRIMARY KEY,name TEXT,tags TEXT,notes TEXT);
             CREATE TABLE IF NOT EXISTS activity(id INTEGER PRIMARY KEY, at INTEGER, actor TEXT, action TEXT, detail TEXT, thread TEXT, task TEXT);
             """);
-        Run("UPDATE jobs SET status='Cancelled',result='Interrupted. Review the thread before assigning again.' WHERE status='Running'");
+        Atomic(() =>
+        {
+            Run("UPDATE messages SET state='Unknown' WHERE state='Submitting'");
+            Run("""
+                UPDATE jobs SET status=(SELECT state FROM messages WHERE id=jobs.draft),
+                    result='Recovered submission. Review the delivery state.',instruction=''
+                WHERE status='Running' AND draft IN (SELECT id FROM messages WHERE direction='sent')
+                """);
+            Run("UPDATE jobs SET status='Cancelled',instruction='',result='Interrupted. Review the thread before assigning again.' WHERE status='Running'");
+        });
         if (address != null) Set("address", Email(address));
-        Run("UPDATE messages SET state='Unknown' WHERE state='Submitting'");
         Address = Get("address", "");
     }
     public void Dispose() => db.Dispose();
@@ -70,14 +78,14 @@ public sealed class DispatchStore : IDisposable
         using var cmd = Command(sql, values);
         return cmd.ExecuteScalar();
     }
-    public List<Dictionary<string,object?>> Rows(string sql, params object?[] values)
+    public List<Dictionary<string, object?>> Rows(string sql, params object?[] values)
     {
         using var cmd = Command(sql, values);
         using var reader = cmd.ExecuteReader();
-        List<Dictionary<string,object?>> rows = [];
+        List<Dictionary<string, object?>> rows = [];
         while (reader.Read())
         {
-            var row = new Dictionary<string,object?>();
+            var row = new Dictionary<string, object?>();
             for (int i = 0; i < reader.FieldCount; i++)
                 row[reader.GetName(i)] = reader.IsDBNull(i) ? null : reader.GetValue(i);
             rows.Add(row);

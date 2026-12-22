@@ -1,3 +1,9 @@
+using System.IdentityModel.Tokens.Jwt;
+using System.Net.Http.Json;
+using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.IdentityModel.Tokens;
 using System.Net;
 using System.Text.Json;
 using Dispatch.Agents;
@@ -75,26 +81,57 @@ public static class OpenAITests
         {
             using var store = new DispatchStore(folder.FullName, Rules.Id(), "owner@example.invalid");
             var protection = new EphemeralDataProtectionProvider();
-            var vault = protection.CreateProtector("Dispatch.ChatGPT.v1", store.MailboxId);
-            store.Set("chatgpt-auth", vault.Protect(JsonSerializer.Serialize(new
-            {
-                ClientId = "client-fixture", Subject = "subject", AccessToken = "expired-fixture",
-                RefreshToken = "refresh-fixture", Scopes = new[] { "chatgpt.tokens.use.direct" },
-                ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-5)
-            })));
+            using var signingKey = RSA.Create(2048);
+            var key = new RsaSecurityKey(signingKey) { KeyId = "test-key" };
+            var publicKey = signingKey.ExportParameters(false);
+            const string origin = "http://127.0.0.1:5288";
+            const string issuer = "https://auth.openai.com";
+            const string client = "client-fixture";
+            string nonce = "", challenge = "";
+            var refreshes = 0;
+            static HttpResponseMessage Json(object data) => new(HttpStatusCode.OK) { Content = JsonContent.Create(data) };
             var handler = new Fixture(async request =>
             {
-                Check(request.RequestUri!.AbsoluteUri == "https://auth.openai.com/api/accounts/oauth/token");
+                var uri = request.RequestUri!.AbsoluteUri;
+                if (uri == issuer + "/.well-known/openid-configuration")
+                    return Json(new { issuer, jwks_uri = issuer + "/keys" });
+                if (uri == issuer + "/keys")
+                    return Json(new { keys = new[] { new { kid = key.KeyId, kty = "RSA", use = "sig", alg = "RS256",
+                        e = Base64UrlEncoder.Encode(publicKey.Exponent!), n = Base64UrlEncoder.Encode(publicKey.Modulus!) } } });
+                Check(uri == issuer + "/api/accounts/oauth/token");
                 var form = QueryHelpers.ParseQuery(await request.Content!.ReadAsStringAsync());
-                Check(form["refresh_token"] == "refresh-fixture" && form["client_id"] == "client-fixture");
+                Check(form["client_id"] == client);
+                if (form["grant_type"] == "authorization_code")
+                {
+                    Check(form["code"] == "fixture-code" && form["redirect_uri"] == origin + "/auth/callback");
+                    Check(Base64UrlEncoder.Encode(SHA256.HashData(Encoding.ASCII.GetBytes(form["code_verifier"].ToString()))) == challenge);
+                    var id = new JwtSecurityToken(issuer, client,
+                        [new Claim("sub", "subject"), new Claim("nonce", nonce)],
+                        expires: DateTime.UtcNow.AddMinutes(2), signingCredentials: new SigningCredentials(key, SecurityAlgorithms.RsaSha256));
+                    return Json(new { id_token = new JwtSecurityTokenHandler().WriteToken(id), access_token = "access-fixture",
+                        refresh_token = "refresh-fixture", scope = "chatgpt.tokens.use.direct", expires_in = 1, token_type = "Bearer" });
+                }
+                Check(form["grant_type"] == "refresh_token" && form["refresh_token"] == "refresh-fixture");
+                refreshes++;
                 return new HttpResponseMessage(HttpStatusCode.BadRequest) { Content = new StringContent("""{"error":"refresh_token_expired"}""") };
             });
             using var http = new HttpClient(handler);
-            const string origin = "http://127.0.0.1:5288";
             var session = new ChatGptSession(store, protection, http, origin);
+            var browser = new DefaultHttpContext();
+            var start = JsonSerializer.SerializeToElement(session.Begin(browser.Response, false));
+            var parameters = QueryHelpers.ParseQuery(new Uri(start.GetProperty("url").GetString()!).Query);
+            nonce = parameters["nonce"].ToString();
+            challenge = parameters["code_challenge"].ToString();
+            Check(parameters["client_id"] == "dynamic_agent_client" && nonce.Length > 0);
+            browser.Request.Headers.Cookie = browser.Response.Headers.SetCookie.ToString().Split(';')[0];
+            browser.Request.QueryString = new QueryString($"?state={parameters["state"]}&code=fixture-code&client_id={client}");
+            await session.Complete(browser.Request, default);
+            Check(session.PlanEnabled && !store.Get("chatgpt-auth", "").Contains("refresh-fixture"));
+            try { await session.Complete(browser.Request, default); Check(false); }
+            catch (DomainError e) { Check(e.Status == 401); }
             try { await session.AccessToken(default); Check(false); }
             catch (DomainError e) { Check(e.Status == 401); }
-            Check(!session.PlanEnabled && handler.Calls == 1);
+            Check(!session.PlanEnabled && refreshes == 1);
             var reopened = new ChatGptSession(store, protection, http, origin);
             Check(!reopened.PlanEnabled);
             var auth = JsonSerializer.SerializeToElement(reopened.Begin(new DefaultHttpContext().Response, false));

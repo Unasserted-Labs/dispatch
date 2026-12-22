@@ -35,6 +35,7 @@ import { Inbox } from "./Inbox";
 import { Contacts } from "./Contacts";
 import { Settings } from "./Settings";
 import { Agent } from "./Agent";
+import { TaskLink } from "./Tasks";
 
 const pages = {
   Inbox: InboxIcon,
@@ -151,12 +152,16 @@ function Activity() {
         {rows?.map((row, i) => (
           <article key={i} className="event">
             <div className="line">
-              <b>{row.action}</b>
+              <b>
+                {row.action.charAt(0).toUpperCase() +
+                  row.action.slice(1).replaceAll("_", " ")}
+              </b>
               <small>{row.actor}</small>
               <time>{date(row.at)}</time>
             </div>
             <div className="line">
               <span>{row.detail}</span>
+              {row.task && <TaskLink id={row.task} />}
               {row.thread && (
                 <button
                   className="quiet"
@@ -192,6 +197,10 @@ export default function App() {
     [],
   );
   const notify = (text: string) => setNotice({ text });
+  function go(next: Route) {
+    setNotice(undefined);
+    setRoute(next);
+  }
   const refresh = useCallback(async () => {
     const current = ++serial.current;
     const next = await action<Status>(undefined, "get_status");
@@ -272,7 +281,7 @@ export default function App() {
       value={{
         status,
         route,
-        go: setRoute,
+        go,
         revision,
         run,
         busy,
@@ -296,18 +305,18 @@ export default function App() {
                   aria-label={page}
                   title={page}
                   aria-current={route.page === page ? "page" : undefined}
-                  onClick={() => setRoute({ page })}
+                  onClick={() => go({ page })}
                 >
                   <Icon />
-                  <span>{page}</span>
+                  <span>
+                    {page}
+                    {page === "Settings" && status.setupRequest ? " •" : ""}
+                  </span>
                 </button>
               );
             })}
           </nav>
-          <button
-            className="account"
-            onClick={() => setRoute({ page: "Settings" })}
-          >
+          <button className="account" onClick={() => go({ page: "Settings" })}>
             <span className="avatar">{status.email[0]}</span>
             <span title={status.email}>{status.email}</span>
           </button>
@@ -351,7 +360,10 @@ export default function App() {
               className="icon-button"
               aria-label="Refresh mailbox"
               title="Refresh mailbox"
-              onClick={() => refresh().catch(report)}
+              onClick={() => {
+                setNotice(undefined);
+                refresh().catch(report);
+              }}
             >
               <RefreshCw className={busy ? "spin" : ""} />
             </button>

@@ -38,10 +38,15 @@ public sealed class ChatGptSession
     public string UiUrl { get; }
     private bool Connected => _auth?.AccessToken != null && (_auth.ExpiresAt > DateTimeOffset.UtcNow || _auth.RefreshToken != null);
     public bool PlanEnabled => Connected && _auth!.Scopes.Contains(UsageScope);
-    public object Status => new { connected = Connected, email = _auth?.Email,
-        planEnabled = PlanEnabled, expiresAt = _auth?.AccessToken == null ? (DateTimeOffset?)null : _auth.ExpiresAt,
+    public object Status => new
+    {
+        connected = Connected,
+        email = _auth?.Email,
+        planEnabled = PlanEnabled,
+        expiresAt = _auth?.AccessToken == null ? (DateTimeOffset?)null : _auth.ExpiresAt,
         renewable = _auth?.RefreshToken != null,
-        detail = "Account eligibility and plan limits are controlled by OpenAI. Identity-only sign-in does not authorize inference. API billing is never selected automatically." };
+        detail = "Account eligibility and plan limits are controlled by OpenAI. Identity-only sign-in does not authorize inference. API billing is never selected automatically."
+    };
 
     public ChatGptSession(DispatchStore store, IDataProtectionProvider protection, HttpClient http, string address)
     {
@@ -67,11 +72,17 @@ public sealed class ChatGptSession
         var nonce = Base64UrlEncoder.Encode(RandomNumberGenerator.GetBytes(32));
         var verifier = Base64UrlEncoder.Encode(RandomNumberGenerator.GetBytes(64));
         _attempts[state] = new(state, nonce, verifier, previous?.ClientId, previous?.Subject, DateTimeOffset.UtcNow.AddMinutes(10), Volatile.Read(ref _generation));
-        var parameters = new Dictionary<string,string?> {
-            ["client_id"] = previous?.ClientId ?? "dynamic_agent_client", ["ext_agent_host_id"] = _hostId,
-            ["response_type"] = "code", ["redirect_uri"] = Callback,
-            ["scope"] = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct", ["resource"] = Resource,
-            ["state"] = state, ["nonce"] = nonce, ["code_challenge_method"] = "S256",
+        var parameters = new Dictionary<string, string?>
+        {
+            ["client_id"] = previous?.ClientId ?? "dynamic_agent_client",
+            ["ext_agent_host_id"] = _hostId,
+            ["response_type"] = "code",
+            ["redirect_uri"] = Callback,
+            ["scope"] = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct",
+            ["resource"] = Resource,
+            ["state"] = state,
+            ["nonce"] = nonce,
+            ["code_challenge_method"] = "S256",
             ["code_challenge"] = Base64UrlEncoder.Encode(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)))
         };
         if (previous is null) parameters["agent_name_hint"] = "DISPATCH";
@@ -91,16 +102,31 @@ public sealed class ChatGptSession
         try
         {
             if (attempt.Generation != _generation) throw new DomainError("This sign-in was cancelled. Start again.", 401);
-            using var tokens = await Exchange(new() { ["grant_type"] = "authorization_code", ["client_id"] = client, ["code"] = code,
-                ["code_verifier"] = attempt.Verifier, ["redirect_uri"] = Callback, ["resource"] = Resource }, ct);
+            using var tokens = await Exchange(new()
+            {
+                ["grant_type"] = "authorization_code",
+                ["client_id"] = client,
+                ["code"] = code,
+                ["code_verifier"] = attempt.Verifier,
+                ["redirect_uri"] = Callback,
+                ["resource"] = Resource
+            }, ct);
             var discovery = await _oidc.GetConfigurationAsync(ct);
             if (discovery.Issuer != Issuer) throw new DomainError("Unexpected identity issuer.", 401);
             var handler = new JwtSecurityTokenHandler { MapInboundClaims = false };
-            var principal = handler.ValidateToken(Required(tokens.RootElement, "id_token"), new TokenValidationParameters {
-                ValidateIssuerSigningKey = true, IssuerSigningKeys = discovery.SigningKeys,
-                ValidateIssuer = true, ValidIssuer = Issuer, ValidateAudience = true, ValidAudience = client,
-                RequireSignedTokens = true, RequireExpirationTime = true, ValidateLifetime = true,
-                ClockSkew = TimeSpan.FromSeconds(60), ValidAlgorithms = [SecurityAlgorithms.RsaSha256]
+            var principal = handler.ValidateToken(Required(tokens.RootElement, "id_token"), new TokenValidationParameters
+            {
+                ValidateIssuerSigningKey = true,
+                IssuerSigningKeys = discovery.SigningKeys,
+                ValidateIssuer = true,
+                ValidIssuer = Issuer,
+                ValidateAudience = true,
+                ValidAudience = client,
+                RequireSignedTokens = true,
+                RequireExpirationTime = true,
+                ValidateLifetime = true,
+                ClockSkew = TimeSpan.FromSeconds(60),
+                ValidAlgorithms = [SecurityAlgorithms.RsaSha256]
             }, out _);
             var subject = principal.FindFirst("sub")?.Value; var nonce = principal.FindFirst("nonce")?.Value;
             if (string.IsNullOrWhiteSpace(subject) || nonce is null || !Fixed(nonce, attempt.Nonce) || (attempt.Subject is not null && !Fixed(subject, attempt.Subject))) throw new DomainError("The identity did not match this sign-in attempt.", 401);
@@ -154,7 +180,7 @@ public sealed class ChatGptSession
                     var discovery = await _oidc.GetConfigurationAsync(ct);
                     if (Uri.TryCreate(discovery.RevocationEndpoint, UriKind.Absolute, out var endpoint) && endpoint.Scheme == "https" && endpoint.Host == "auth.openai.com")
                     {
-                        using var res = await _http.PostAsync(endpoint, new FormUrlEncodedContent(new Dictionary<string,string> { ["token"] = refresh, ["token_type_hint"] = "refresh_token", ["client_id"] = _auth.ClientId }), ct);
+                        using var res = await _http.PostAsync(endpoint, new FormUrlEncodedContent(new Dictionary<string, string> { ["token"] = refresh, ["token_type_hint"] = "refresh_token", ["client_id"] = _auth.ClientId }), ct);
                         remoteRevoked = res.IsSuccessStatusCode;
                     }
                 }
@@ -167,7 +193,7 @@ public sealed class ChatGptSession
         }
         finally { _gate.Release(); }
     }
-    private async Task<JsonDocument> Exchange(Dictionary<string,string> fields, CancellationToken ct)
+    private async Task<JsonDocument> Exchange(Dictionary<string, string> fields, CancellationToken ct)
     {
         using var response = await _http.PostAsync(Issuer + "/api/accounts/oauth/token", new FormUrlEncodedContent(fields), ct);
         if (!response.IsSuccessStatusCode)

@@ -6,6 +6,7 @@ using Dispatch.Mail;
 using Microsoft.AspNetCore.DataProtection;
 
 await AdapterTests.Run();
+await InFlightTests.Run();
 await GmailTests.Run();
 await OpenAITests.Run();
 Console.WriteLine("PASS independent provider registrations, Gmail and OpenAI protocol tests");

@@ -692,6 +692,12 @@ kbd {
   }
 }
 @media (max-width: 640px) {
+  input,
+  select,
+  textarea,
+  .list-top select {
+    font-size: 16px;
+  }
   .shell {
     display: flex;
     flex-direction: column-reverse;

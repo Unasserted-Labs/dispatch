@@ -68,8 +68,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="dispatch-aspire-", ignore_cleanup_errors=True) as directory:
         data = Path(directory) / "data"
         log_path = Path(directory) / "apphost.log"
-        env = dict(os.environ, Dispatch__DataDirectory=str(data), Dispatch__NoBrowser="true",
-                   Mail__LiveSendingEnabled="false", Mail__ReceiveEnabled="false", Mail__From="capture@dispatch.local")
+        env = dict(os.environ, Dispatch__DataDirectory=str(data), Dispatch__NoBrowser="true")
         client = urllib.request.build_opener(urllib.request.ProxyHandler({}),
                                             urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
 
@@ -126,7 +125,7 @@ def main():
                 wait_for(lambda: health(API), "API on 5288", process)
                 wait_for(lambda: health(WEB), "Vite proxy on 5174", process)
                 assert b'id="root"' in get(WEB + "/"), "Vite did not serve the React UI"
-                launch = data / "owner-launch.txt"
+                launch = data / "DispatchMailboxV1" / "owner-launch.txt"
                 wait_for(launch.exists, "private pairing link", process)
                 url = urllib.parse.urlsplit(launch.read_text().strip())
                 assert f"{url.scheme}://{url.netloc}" == WEB, "Owner link must target the Vite UI"
@@ -136,7 +135,12 @@ def main():
                     headers={"Content-Type": "application/json", "X-Dispatch-UI": "1", "Origin": WEB})
                 with client.open(request, timeout=5) as response:
                     assert json.load(response)["paired"]
-                assert json.loads(get(WEB + "/api/workspaces")), "No paired workspace through Vite"
+                request = urllib.request.Request(WEB + "/api/action", method="POST",
+                    data=json.dumps({"operation": "get_status"}).encode(),
+                    headers={"Content-Type": "application/json", "X-Dispatch-UI": "1", "Origin": WEB})
+                with client.open(request, timeout=5) as response:
+                    status = json.load(response)
+                    assert not status["live"] and not status["enabled"]
                 print("PASS: Aspire dashboard, API, Vite proxy and owner pairing while ATLAS ports are occupied")
             except Exception:
                 log.flush()

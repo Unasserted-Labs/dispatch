@@ -83,7 +83,7 @@ def exercise(app):
     assert grant["configuration"]["mcpServers"]["dispatch"]["env"] == {"DISPATCH_URL":app.url, "DISPATCH_AGENT_TOKEN":grant["token"]}
     with Client(app, grant["token"]) as client:
         assert set(client.tools) == {
-            "get_status", "list_capabilities", "setup_status", "get_activity",
+            "get_status", "list_capabilities", "setup_status", "request_setup", "get_activity",
             "search_threads", "get_thread", "save_draft", "submit_draft",
             "search_contacts", "save_contact", "get_agent_config", "update_instructions",
             "set_schedule", "pause_agent", "resume_agent", "assign_task", "get_task",
@@ -94,7 +94,9 @@ def exercise(app):
         assert status["ai"] == "off" and not status["enabled"] and not status["live"]
         assert not status.get("mailboxes")
         assert not client.call("list_capabilities")["canSubmit"]
-        client.call("setup_status")
+        client.call("request_setup", kind="ai")
+        assert client.call("setup_status")["setupRequest"] == "ai"
+        app.call("dismiss_setup")
         assert client.call("search_threads", query="Friday")[0]["thread"] == thread
         assert client.call("get_thread", thread=thread)[0]["sender"] == peer
         client.call("save_contact", name="Sam", email=peer, tags=["support"], notes="Asked about hours")

@@ -58,43 +58,27 @@ jobs:
         env:
           PYTHONUTF8: '1'
         run: python tests/aspire-smoke.py
-      - name: Exercise real API and workers
-        env:
-          DISPATCH_EXPECT_UI: '1'
-        run: python tests/smoke.py
-      - name: Replay international creator selection
-        run: python tests/creator-workflow.py
-      - name: Verify legacy research upgrade
-        run: python tests/upgrade-creators.py
-      - name: Exercise campaign review
-        run: python tests/campaign-review-smoke.py
-      - name: Exercise creator research and performance
-        run: python tests/outreach-smoke.py
-      - name: Exercise inventory protection and reservations
-        run: python tests/inventory-smoke.py
-      - name: Test batch release in capture mode
-        run: python tests/campaign-release.py
+      - name: Exercise provider contracts
+        run: dotnet run --project tests/Dispatch.Contracts -c Release --no-build
+      - name: Check mailbox, permissions, MCP and unattended operation
+        run: python tests/verify.py
       - name: Exercise local SMTP and IMAP over TLS
         if: runner.os == 'Linux'
         run: python tests/mail-loopback.py
-      - name: Exercise browser workflows
+      - name: Publish standalone executable
+        run: dotnet publish src/Dispatch.Api/Dispatch.Api.csproj -c Release -r ${{ matrix.runtime }} -p:DispatchStandalone=true -o artifacts/${{ matrix.runtime }}
+      - name: Test standalone first run, MCP and restart
+        env:
+          DISPATCH_EXECUTABLE: artifacts/${{ matrix.runtime }}/${{ matrix.executable }}
+        run: python tests/verify.py
+      - name: Exercise packaged browser workflows
         if: runner.os == 'Linux'
+        env:
+          DISPATCH_EXECUTABLE: artifacts/${{ matrix.runtime }}/${{ matrix.executable }}
         run: |
           npm --prefix tests/Dispatch.Browser ci --no-audit --no-fund
           npm --prefix tests/Dispatch.Browser exec -- playwright install --with-deps chromium
           npm --prefix tests/Dispatch.Browser test
-      - name: Publish standalone executable
-        run: dotnet publish src/Dispatch.Api/Dispatch.Api.csproj -c Release -r ${{ matrix.runtime }} -p:DispatchStandalone=true -o artifacts/${{ matrix.runtime }}
-      - name: Exercise packaged application
-        env:
-          DISPATCH_EXECUTABLE: artifacts/${{ matrix.runtime }}/${{ matrix.executable }}
-          DISPATCH_EXPECT_UI: '1'
-        run: python tests/smoke.py
-      - name: Exercise packaged campaign review
-        env:
-          DISPATCH_EXECUTABLE: artifacts/${{ matrix.runtime }}/${{ matrix.executable }}
-          PYTHONUTF8: '1'
-        run: python tests/campaign-review-smoke.py
       - uses: actions/upload-artifact@v4
         with:
           name: dispatch-${{ matrix.runtime }}

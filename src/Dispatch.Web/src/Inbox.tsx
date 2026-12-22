@@ -40,6 +40,11 @@ function Composer({
 }: { close: () => void; open: (thread: string) => void } & Compose) {
   const { status, run, busy } = useClient();
   const simulation = mode === "simulate";
+  const [changed, setChanged] = useState(false);
+  function dismiss() {
+    if (!busy && (!changed || confirm("Discard unsaved message changes?")))
+      close();
+  }
   const title = {
     new: "New message",
     reply: "Reply",
@@ -47,9 +52,10 @@ function Composer({
     simulate: "Simulate incoming mail",
   }[mode];
   return (
-    <Modal title={title} onClose={close}>
+    <Modal title={title} onClose={dismiss}>
       <form
         className="stack"
+        onChange={() => setChanged(true)}
         onSubmit={async (e) => {
           e.preventDefault();
           const data = Object.fromEntries(new FormData(e.currentTarget));
@@ -358,7 +364,9 @@ export function Inbox() {
               <small>{row.preview}</small>
               {!!row.pending && (
                 <span className="pending">
-                  {row.state === "Draft" ? "Draft" : row.pending + " pending"}
+                  {row.state === "Draft" && row.pending === 1
+                    ? "Draft"
+                    : row.pending + " pending"}
                 </span>
               )}
             </button>
@@ -390,12 +398,29 @@ export function Inbox() {
                 <MailOpen size={30} />
               )}
             </div>
-            {status.reader === "none" ? (
+            {!rows ? (
+              <p>Loading conversations…</p>
+            ) : query || filter !== "all" || offset ? (
+              <>
+                <h2>No matching conversations</h2>
+                <p>Try another search or clear your filters.</p>
+                <button
+                  onClick={() => {
+                    setQuery("");
+                    setFilter("all");
+                    reset();
+                  }}
+                >
+                  Clear filters
+                </button>
+              </>
+            ) : status.reader === "none" ? (
               <>
                 <h2>Bring your inbox to Dispatch</h2>
                 <p>
-                  Connect an account in Settings or try a local conversation
-                  with simulated mail.
+                  {capture
+                    ? "Connect an account in Settings or try a local conversation with simulated mail."
+                    : "Connect a mail reader in Settings or compose a new message."}
                 </p>
                 <button onClick={() => go({ page: "Settings" })}>
                   Open Settings
