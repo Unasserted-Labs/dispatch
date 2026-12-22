@@ -4,7 +4,7 @@ declare global {
   interface Window {
     frameDesktop?: {
       readonly ready: boolean;
-      call(command: "mounted" | "expand" | "close"): Promise<string | null>;
+      call(command: "mounted" | "expand" | "close" | "focusTask" | "compact"): Promise<string | null>;
     };
   }
 }
@@ -26,7 +26,7 @@ export function desktopMounted() {
   }));
 }
 
-export async function windowCommand(command: "expand" | "close") {
+export async function windowCommand(command: "expand" | "close" | "focusTask" | "compact") {
   const frame = window.frameDesktop;
   if (!frame) {
     if (command === "close") window.close();

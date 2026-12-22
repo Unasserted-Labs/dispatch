@@ -126,6 +126,7 @@ function Composer({
   );
 }
 
+import { MessageActions } from "./Workspace";
 function Reader({
   thread,
   back,
@@ -220,6 +221,7 @@ function Reader({
                   <small className="pill">{m.state}</small>
                 </div>
                 <div className="prose">{m.body}</div>
+                <MessageActions message={m}/>
                 {m.state === "Unknown" && (
                   <p className="warning">
                     Delivery is uncertain. Check Sent before trying again.
@@ -532,11 +534,11 @@ export function Inbox() {
   );
 }
 
-export function Focused({ expand }: { expand: (thread?: string) => void }) {
+export function Focused({ expand, initial, back }: { expand: (thread?: string) => void; initial?:string; back?:()=>void }) {
   const { status, report } = useClient();
   const rows = useRows<Preview>("search_threads", { filter: "review" });
   const [selected, select] = useState(
-    new URLSearchParams(location.search).get("thread") || undefined,
+    initial || new URLSearchParams(location.search).get("thread") || undefined,
   );
   const [draft, compose] = useState<Compose>();
   const thread = selected || rows?.[0]?.thread;
@@ -549,7 +551,7 @@ export function Focused({ expand }: { expand: (thread?: string) => void }) {
     <main className="focused">
       <header className="flex items-center gap-3">
         <img width="26" src="/favicon.svg" alt="" />
-        <strong className="text-xl tracking-tight">Dispatch</strong>
+        {back ? <button onClick={back}>← Overview</button> : <strong className="text-xl tracking-tight">Dispatch</strong>}
         <small className="ml-auto">
           {status.paused
             ? "Paused"

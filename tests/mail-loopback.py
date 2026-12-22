@@ -109,6 +109,8 @@ class Session(socketserver.StreamRequestHandler):
                         self.send(f'* LIST () "/" "{folder}"')
                 if not args[-1]:
                     self.send('* LIST (\\Noselect) "/" ""')
+            elif cmd == "STATUS":
+                self.send(f'* STATUS "INBOX" (UNSEEN {len(self.server.folders["INBOX"])})')
             elif cmd == "EXAMINE":
                 if args[0] == "Sent" and self.server.outage.is_set():
                     self.send(f"{tag} NO temporarily unavailable")
@@ -197,10 +199,12 @@ def exercise(root, peers, cert, folders, sends):
         assert PASSWORD not in str(app.call("get_status"))
         app.call("test_mail")
         assert app.call("sync_mail")["sentVisible"]
+        assert app.call("get_status")["unread"] == len(folders["INBOX"])
         peers["imap"].outage.set()
         assert not app.call("sync_mail")["sentVisible"]
         peers["imap"].outage.clear()
         assert app.call("sync_mail")["sentVisible"]
+        assert app.call("get_status")["unread"] == len(folders["INBOX"])
         assert not sends
         assert not app.call("search_contacts")
         threads = app.call("search_threads", query="予約")

@@ -12,7 +12,23 @@ public sealed partial class Mailbox : IDisposable
     readonly DatabaseSettings database;
     readonly IDataProtectionProvider protection;
     string actor = "owner";
-    readonly FileStream lease;
+    readonly FileStream? lease;
+    readonly SemaphoreSlim selection = new(1,1);
+    readonly System.Collections.Concurrent.ConcurrentDictionary<string,Mailbox> accounts = new();
+    Mailbox? selected;
+    internal IEnumerable<Mailbox> Accounts => accounts.Values;
+
+    Mailbox(Mailbox owner, DispatchStore store)
+    {
+        address = owner.address;
+        database = owner.database;
+        protection = owner.protection;
+        providers = owner.providers;
+        db = store;
+        ReviewReady += () => owner.ReviewReady?.Invoke();
+        RetireGoogleConnection();
+        Expire();
+    }
     readonly SemaphoreSlim gate = new(1, 1);
     DispatchStore db;
     public Mailbox(string root, IDataProtectionProvider protection, string address, Action<ProviderCatalog>? register = null, DatabaseSettings? database = null)
@@ -26,14 +42,55 @@ public sealed partial class Mailbox : IDisposable
         db = new DispatchStore(this.database);
         RetireGoogleConnection();
         Expire();
+        accounts[db.MailboxId] = selected = this;
+        foreach (var id in db.Use(c=>c.Accounts.Select(a=>a.MailboxId).ToArray()))
+            if (id!=db.MailboxId) accounts[id]=new Mailbox(this,new DispatchStore(this.database,id,activate:false));
     }
-    public void Dispose() { db.Dispose(); http.Dispose(); lease.Dispose(); gate.Dispose(); }
+    public void Dispose()
+    {
+        foreach(var box in accounts.Values) if(box!=this) box.Dispose();
+        db.Dispose(); http.Dispose(); lease?.Dispose(); gate.Dispose(); selection.Dispose();
+    }
 
     public async Task<object> Execute(JsonElement request, string? bearer, CancellationToken ct, HttpResponse? response = null)
     {
         var op = Required(request, "operation", 80);
         var input = request.TryGetProperty("input", out var args) ? args : JsonSerializer.SerializeToElement(new { });
         if (input.ValueKind != JsonValueKind.Object) throw new DomainError("Invalid input.");
+        await selection.WaitAsync(ct);
+        try
+        {
+            var active = selected!;
+            if (bearer == null && op is ("create_mailbox" or "select_mailbox"))
+            {
+                if (Text(request,"mailboxId") != active.db.MailboxId) throw new DomainError("Reload the active mailbox.",409);
+                if (op=="create_mailbox")
+                {
+                    var store = new DispatchStore(database,Id(),Email(Required(input,"email")));
+                    accounts[store.MailboxId] = selected = new Mailbox(this,store);
+                }
+                else
+                {
+                    if (!accounts.TryGetValue(Required(input,"mailboxId"),out var target)) throw new DomainError("Mailbox not found.",404);
+                    target.db.Activate();
+                    selected = target;
+                }
+                if (active != selected)
+                {
+                    await active.gate.WaitAsync(ct);
+                    try { active.db.Use(c => c.Jobs.Where(j=>j.Status=="Running").ExecuteUpdate(u=>u.SetProperty(j=>j.Status,"Cancelled").SetProperty(j=>j.Result,"Mailbox changed during inference").SetProperty(j=>j.Instruction,""))); }
+                    finally { active.gate.Release(); }
+                }
+                active = selected;
+                op = "get_status";
+            }
+            return await active.ExecuteHere(request,op,input,bearer,ct,response);
+        }
+        finally { selection.Release(); }
+    }
+
+    async Task<object> ExecuteHere(JsonElement request,string op,JsonElement input,string? bearer,CancellationToken ct,HttpResponse? response)
+    {
         await gate.WaitAsync(ct);
         try
         {
@@ -44,26 +101,19 @@ public sealed partial class Mailbox : IDisposable
                 throw new DomainError("Mailbox is fixed by this connection.", 403);
             if (caller == null && op != "get_status" && Text(request, "mailboxId") != db.MailboxId)
                 throw new DomainError("The active mailbox changed. Reload before continuing.", 409);
-            if (op is "create_mailbox" or "select_mailbox")
-            {
-                var old = db;
-                if (op == "select_mailbox")
-                {
-                    var id = Required(input, "mailboxId");
-                    if (id == db.MailboxId) return Status();
-                    db = new DispatchStore(database, id);
-                }
-                else db = new DispatchStore(database, Id(), Email(Required(input, "email")));
-                old.Dispose();
-                chat = null;
-                nextPoll = 0;
-                RetireGoogleConnection();
-                Expire();
-                return Status();
-            }
             return op switch
             {
                 "get_status" or "setup_status" => Status(),
+                "schedule_draft" or "reschedule_email" or "cancel_scheduled" => Plan(op,input),
+                "list_documents" => Documents,
+                "save_document" or "remove_document" => Knowledge(op,input),
+                "list_permissions" => new[]{new {policy=Permissions,targets=Targets,version=Config.Version}},
+                "set_permissions" => Policy(input),
+                "list_attention" => Pending,
+                "create_todo" or "complete_todo" or "approve_action" => await ReviewWork(op,input,ct),
+                "list_folders" => Folders,
+                "refresh_folders" or "create_folder" or "browse_folder" or "organize" => await ManageFolders(op,input,ct),
+                "list_scheduled" => Plans.Where(x=>caller==null || x.Owner==actor).ToArray(),
                 "request_setup" => RequestSetup(Required(input, "kind")),
                 "dismiss_setup" => RequestSetup(""),
                 "list_capabilities" => Capabilities(),
@@ -115,14 +165,18 @@ public sealed partial class Mailbox : IDisposable
             actor = "owner";
             gate.Release();
             if (op is "create_mailbox" or "select_mailbox" or "capture_inbound" or "assign_task" or "sync_mail" or
-                "configure_mail" or "configure_agent" or "set_pause" or "resume_agent" or "pause_agent" or "set_schedule" or "cancel_task")
+                "configure_mail" or "configure_agent" or "set_pause" or "resume_agent" or "pause_agent" or "set_schedule" or "cancel_task" or "schedule_draft" or "reschedule_email" or "cancel_scheduled")
                 Wake();
         }
     }
+    static long StartOfToday => new DateTimeOffset(DateTime.Today).ToUnixTimeMilliseconds();
     object Status() => new
     {
         mailboxId = db.MailboxId,
         email = db.Address,
+        unread = db.Get<int?>("unread",null),
+        sentToday = db.Use(c=>c.Messages.Count(x=>x.Direction=="sent" && x.State!="Unknown" && x.State!="Failed" && x.State!="Submitting" && x.At>=StartOfToday)),
+        pending = Pending.Length,
         live = Live,
         enabled = Config.Enabled,
         agentPaused = Config.Paused,

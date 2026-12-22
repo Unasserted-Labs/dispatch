@@ -37,17 +37,23 @@ import { Modal } from "./Modal";
 import { Inbox, Focused } from "./Inbox";
 import { Contacts } from "./Contacts";
 import { Settings } from "./Settings";
+import { Overview, Scheduled, Folders, Tasks } from "./Workspace";
+import { LayoutDashboard, CalendarClock, Folder, ListChecks } from "lucide-react";
 import { Agent } from "./Agent";
 import { TaskLink } from "./Tasks";
 
 const pages = {
+  Overview: LayoutDashboard,
+  Tasks: ListChecks,
+  Scheduled: CalendarClock,
+  Folders: Folder,
   Inbox: InboxIcon,
   Contacts: Users,
   Agent: AudioLines,
   Activity: ActivityIcon,
   Settings: Settings2,
 };
-const views = { Inbox, Contacts, Agent, Activity, Settings };
+const views = { Overview, Scheduled, Folders, Tasks, Inbox, Contacts, Agent, Activity, Settings };
 const sections = Object.keys(pages) as Page[];
 
 function QuickFind({ close }: { close: () => void }) {
@@ -183,7 +189,7 @@ function Activity() {
 }
 
 export default function App() {
-  const [focus, setFocus] = useState(location.pathname === "/focus/review");
+  const [focus, setFocus] = useState(["/focus/review","/overview"].includes(location.pathname));
   const [status, setStatus] = useState<Status>();
   const [route, setRoute] = useState<Route>({ page: "Inbox" });
   const [revision, setRevision] = useState(0);
@@ -340,7 +346,7 @@ export default function App() {
       }}
       key={id}
     >
-      {focus ? (
+      {focus && location.pathname === "/overview" ? <Overview compact key={id}/> : focus ? (
         <Focused expand={(thread) => go({ page: "Inbox", thread })} />
       ) : (
         <div className={"shell " + (collapsed ? "compact-rail" : "")}>

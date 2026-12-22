@@ -6,7 +6,7 @@ using MailKit.Security;
 
 namespace Dispatch.Mail;
 
-public sealed class ImapReader(MailServer server, string identity) : IMailReader
+public sealed partial class ImapReader(MailServer server, string identity) : IMailReader
 {
     const int PageSize = 20;
     const int InitialHistory = 50;
@@ -49,6 +49,9 @@ public sealed class ImapReader(MailServer server, string identity) : IMailReader
         var cursors = string.IsNullOrEmpty(checkpoint) ? null : JsonSerializer.Deserialize<Checkpoint>(checkpoint);
         using var client = await Connect(ct);
         var messages = new List<Letter>();
+        int? unread = null;
+        try { await client.Inbox.StatusAsync(StatusItems.Unread, ct); unread = client.Inbox.Unread; }
+        catch (ImapCommandException) { /* Some servers omit STATUS. */ }
         var (inbox, complete) = await Page(client.Inbox, false, cursors?.Inbox, messages, ct);
         var sent = cursors?.Sent;
         var sentVisible = false;
@@ -72,7 +75,7 @@ public sealed class ImapReader(MailServer server, string identity) : IMailReader
         }
         await client.DisconnectAsync(true, ct);
         return new(messages.OrderBy(m => m.At).ToArray(), JsonSerializer.Serialize(new Checkpoint(inbox, sent)),
-            complete, sentVisible);
+            complete, sentVisible, unread);
     }
 
     async Task<(Cursor Cursor, bool Complete)> Page(IMailFolder folder, bool sent, Cursor? saved,

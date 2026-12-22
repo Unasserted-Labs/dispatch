@@ -39,7 +39,10 @@ public sealed partial class Mailbox
     {
         db.Use(c => c.Grants.ExecuteUpdate(u => u.SetProperty(x => x.Revoked, true)));
         SaveConfig("mail changed", Config with { Enabled = false, AutoSend = false });
+        db.Set("transportVersion", Id());
         db.Set("reader", reader);
+        db.Set("folders",Array.Empty<FolderInfo>());
+        db.Set<int?>("unread",null);
         db.Set("sender", sender);
         db.Set("sync", "Not synced");
         db.Set("live", false);
@@ -103,6 +106,7 @@ public sealed partial class Mailbox
         if (live && (Sender == "none" || Text(input, "confirm") != db.Address))
             throw new DomainError("Connect a sender and confirm this account address.", 403);
         if (live != Live) SaveConfig("delivery changed", Config with { AutoSend = false });
+        if (Live != live) db.Set("transportVersion", Id());
         db.Set("live", live);
         db.Log(actor, "delivery", live ? "Live delivery enabled" : "Local capture enabled");
         return Status();
@@ -133,6 +137,7 @@ public sealed partial class Mailbox
             db.Set("live", false);
             db.Set("paused", true);
             db.Use(c => c.Jobs.ExecuteDelete());
+            db.Set("attention",Array.Empty<Work>());
             db.Log(actor, "retention", "History removed. Delivery paused.");
         });
         return Status();
@@ -167,6 +172,7 @@ public sealed partial class Mailbox
                     if (Import(letter) != null) added++;
                 db.Set("checkpoint", page.Checkpoint);
                 db.Set("lastSync", Now);
+                db.Set("unread",page.Unread);
                 db.Set("sentVisible", page.SentVisible);
                 db.Set("sync", !page.CaughtUp ? "Catching up" : page.SentVisible ? "Up to date" : "Inbox only");
                 Expire();

@@ -38,3 +38,13 @@ Use **Pause** in the top bar to block submissions while sync continues. Pausing 
 Use Git, Python 3, the .NET 10 SDK and Node.js 22. The scripts build the pinned FRAME packages locally. For direct dotnet or Aspire commands, run `python scripts/prepare-frame.py` first. Run `./scripts/run-local.sh` or `.\scripts\run-local.ps1`. The optional Aspire host supports Vite development. Build self-contained packages with `./scripts/publish-standalone.sh linux-x64` or `.\scripts\publish-standalone.ps1 win-x64`.
 
 Read [how to add a provider](docs/providers.md#contribute-an-adapter) and [run the tests](docs/architecture.md#verification). Keep private accounts, credentials and instructions outside the repository.
+
+## Working from the tray
+
+Click the tray icon to open Overview when the main window is closed. Select an item to review its conversation, go back, or expand into the full workspace. Review next opens the first pending conversation. Use the tray menu to quit. Each connected mailbox continues polling and running its own agent in the background. Switching accounts cancels inference in progress on the previous selection. Queued work stays with its mailbox.
+
+- **Agent** stores one policy per mailbox. Attach Markdown, plain text, CSV or a text PDF. The local store ranks excerpts by word overlap and sends up to five excerpts to the configured AI. With knowledge attached, review generated drafts before sending. Keep sensitive material out of cloud model inputs.
+- **Folders** refreshes the provider directory. Browse headers on demand. Use File or create task on an inbox message to mark it read, label it on Gmail, move it on MOVE-capable servers or create a local task. Agent filing permissions start disabled. Local capture controls outbound delivery only. Filing is a real provider change.
+- **Tasks** contains personal work and proposed filing actions. Dismissing a suggestion leaves the provider unchanged.
+- **Scheduled** shows saved draft deliveries. Cancel first to edit content. Delivery uses local time converted to an absolute instant. Keep the host running. A delay exceeding one hour, changed connection, revoked grant or failed preflight returns the item for review. Check Sent before retrying uncertain deliveries.
+- MCP clients can schedule_draft, reschedule_email, cancel_scheduled and list_scheduled. Set due to Unix milliseconds and live to the current delivery mode. A grant requires read, draft, send and initiate to start new conversations. Existing send-only permissions remain limited to eligible replies.

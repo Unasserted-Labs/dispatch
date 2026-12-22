@@ -10,9 +10,23 @@ public sealed class MailboxWorker(Mailbox mailbox, ILogger<MailboxWorker> log) :
 {
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
+        var workers = new Dictionary<Mailbox,Task>();
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                foreach (var account in mailbox.Accounts)
+                    if (!workers.ContainsKey(account)) workers[account] = Run(account,ct);
+                await Task.Delay(500,ct);
+            }
+        }
+        finally { await Task.WhenAll(workers.Values); }
+    }
+    async Task Run(Mailbox account, CancellationToken ct)
+    {
         while (!ct.IsCancellationRequested)
         {
-            try { await mailbox.Tick(ct); await mailbox.WaitForWork(ct); }
+            try { await account.TickHere(ct); await account.WaitForWork(ct); }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
             catch (Exception error) { log.LogWarning("Worker interrupted ({Kind})", error.GetType().Name); await Task.Delay(TimeSpan.FromSeconds(5),ct); }
         }
@@ -36,6 +50,7 @@ public sealed partial class Mailbox
         try
         {
             deadline = Reader == "none" ? nextCleanup : Math.Min(nextPoll, nextCleanup);
+            if (!Paused && Plans.FirstOrDefault() is { } plan) deadline = Math.Min(deadline,plan.Due);
             if (Running && db.Use(c => c.Jobs.Where(j => j.Status == "Queued").Min(j => (long?)j.Due)) is long due)
                 deadline = Math.Min(deadline, due);
         }
@@ -50,7 +65,11 @@ public sealed partial class Mailbox
     {
         var row = Message(message);
         var body = row.Body;
-        return new(Config.Instructions, instruction, row.Subject, body);
+        var available=Permissions.Where(x=>x.Value!="Off").Select(x=>x.Key).ToArray();
+        var instructions=Config.Instructions;
+        if(available.Length>0) instructions+="\nAvailable filing and work actions: "+JsonSerializer.Serialize(new {
+            available, folders=Folders.Where(f=>f.Destination).Select(f=>f.Name), recipients=Targets });
+        return new(instructions,instruction,row.Subject,body) { Reference = ReferenceText(row.Subject+" "+body) };
     }
 
     static readonly IAgentRuntime Runtime = new MicrosoftAgentRuntime();
@@ -61,7 +80,7 @@ public sealed partial class Mailbox
         timeout.CancelAfter(TimeSpan.FromSeconds(50));
         var proposal = await Runtime.Execute(model,input,history,timeout.Token);
         if (proposal.Body.Length is < 1 or > 8000 || string.IsNullOrWhiteSpace(proposal.Body) ||
-            proposal.Action is not ("Decision" or "Draft" or "Reply")) return new("Decision", "Invalid proposal");
+            proposal.Action is not ("Decision" or "Draft" or "Reply" or "Actions")) return new("Decision", "Invalid proposal");
         return model.SupportsActions ? proposal : proposal with { Action = "Draft" };
     }
     bool Budget()
@@ -84,12 +103,15 @@ public sealed partial class Mailbox
         catch (ProviderFailure ex) { throw new DomainError(ex.Message, 502); }
         catch (OperationCanceledException) { throw new DomainError("Model request timed out.", 504); }
     }
-    public async Task Tick(CancellationToken ct)
+    public Task Tick(CancellationToken ct) => (selected ?? this).TickHere(ct);
+
+    internal async Task TickHere(CancellationToken ct)
     {
         await gate.WaitAsync(ct);
         try
         {
             actor = "runner";
+            await ReleaseDue(ct);
             if (Now >= nextCleanup) { Expire(); nextCleanup = Now + 3600000; }
             if (Reader != "none" && Now >= nextPoll)
             {
@@ -199,7 +221,22 @@ public sealed partial class Mailbox
         job = Job(id);
         if (!Valid(job)) { Finish(id, "Cancelled", "Thread or permission changed during inference"); return; }
         if (proposal.Action == "Decision") { Finish(id, "Decision", "Owner review required"); return; }
-        var send = proposal.Action == "Reply" && job.CanSend;
+        if (proposal.Action=="Actions" && Live)
+        {
+            if (!await Refresh(id,ct)) return;
+            gate.Release();
+            await gate.WaitAsync(CancellationToken.None);
+            actor="runner";
+            if (!db.Use(c=>c.Jobs.Any(j=>j.Id==id && j.Status=="Running"))) return;
+            if (!Valid(Job(id))) { Finish(id,"Cancelled","Mailbox changed before applying actions"); return; }
+        }
+        if (proposal.Action=="Actions")
+        {
+            try { await ApplyProposal(job,proposal.Body,ct); }
+            catch(Exception) when(!ct.IsCancellationRequested) { Finish(id,"Decision","Check proposed actions and provider state before proceeding."); }
+            return;
+        }
+        var send = context.Reference.Length==0 && proposal.Action == "Reply" && job.CanSend;
         if (send && Live)
         {
             if (!await Refresh(id, ct)) return;

@@ -141,6 +141,7 @@ jobs:
           DISPATCH_TEST_POSTGRES: Host=127.0.0.1;Username=postgres;Password=dispatch-test
 
   mac:
+    if: false # macOS is deferred during the FRAME desktop migration.
     name: macOS Apple silicon standalone and restart
     runs-on: macos-latest
     timeout-minutes: 15

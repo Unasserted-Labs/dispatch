@@ -3,7 +3,7 @@ namespace Dispatch.Mail;
 public sealed record Letter(string External, string MessageId, string From, string To, string Subject, string Body,
     long At, bool Outbound = false, bool Safe = true, string? InReplyTo = null, string? NativeThread = null,
     bool Historical = false, string? Bounce = null);
-public sealed record MailPage(IReadOnlyList<Letter> Messages, string Checkpoint, bool CaughtUp, bool SentVisible);
+public sealed record MailPage(IReadOnlyList<Letter> Messages, string Checkpoint, bool CaughtUp, bool SentVisible, int? Unread = null);
 public sealed record Envelope(string From, string To, string Subject, string Body, string MessageId,
     string? InReplyTo, string? NativeThread, bool Automatic);
 public enum Outcome { Captured, Accepted, Delivered, Failed, Unknown }

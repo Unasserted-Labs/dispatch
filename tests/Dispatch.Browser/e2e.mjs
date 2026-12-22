@@ -181,6 +181,15 @@ try {
   await click("Reply");
   await fill("Message", "Yes, your order will be ready on Friday morning.");
   await click("Save draft", dialog());
+  const overview = await context.newPage();
+  await overview.setViewportSize({width:400,height:560});
+  await overview.goto(origin + "/overview");
+  await overview.getByRole("button",{name:/Shipping question/}).click();
+  await overview.getByRole("heading",{name:"Shipping question"}).waitFor();
+  await overview.getByRole("button",{name:/Overview/}).click();
+  await overview.getByRole("button",{name:"Open Dispatch"}).click();
+  await overview.getByRole("navigation").waitFor();
+  await overview.close();
   const focus = await context.newPage();
   await focus.goto(origin + "/focus/review");
   await focus.getByRole("heading", { name: "Shipping question" }).waitFor();

@@ -23,6 +23,7 @@ public sealed partial class Mailbox
     };
     public async Task CompleteOAuth(HttpRequest request, CancellationToken ct)
     {
+        if (selected != null && selected != this) { await selected.CompleteOAuth(request,ct); return; }
         await gate.WaitAsync(ct);
         try
         {
