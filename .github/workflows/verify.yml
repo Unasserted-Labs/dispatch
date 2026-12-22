@@ -91,8 +91,12 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-0 libnotify4 libnotify-bin x11-utils x11-xserver-utils xvfb xauth
-          xvfb-run -a -s "-screen 0 1600x1100x24" bash tests/desktop-smoke.sh artifacts/linux-x64/Dispatch
+          sudo apt-get install -y libwebkit2gtk-4.1-0 libnotify4 libnotify-bin python3-xlib x11-utils x11-xserver-utils xvfb xauth
+          export PYTHONPATH="$(echo .frame/*/benchmarks)"
+          xvfb-run -a -s "-screen 0 1600x1100x24" /usr/bin/python3 tests/with-tray.py bash tests/desktop-smoke.sh artifacts/linux-x64/Dispatch
+      - name: Publish and exercise renderer with alternate FRAME backend
+        if: runner.os == 'Linux'
+        run: python3 .frame/*/eng/probe.py src/Dispatch.Api Dispatch.Api "http://127.0.0.1:5288/#pair=$(printf '%064d' 0)"
       - uses: actions/upload-artifact@v4
         with:
           name: dispatch-${{ matrix.runtime }}

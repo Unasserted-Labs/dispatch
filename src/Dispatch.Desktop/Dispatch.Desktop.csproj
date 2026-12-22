@@ -1,8 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <FrameVersion Condition="'$(FrameVersion)' == ''">0.1.0-dev.5</FrameVersion>
+  </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="UnassertedLabs.Frame" Version="[0.1.0-dev.4]" />
-    <PackageReference Include="UnassertedLabs.Frame.PhotinoX" Version="[0.1.0-dev.4]" />
-    <PackageReference Include="UnassertedLabs.Frame.Tray" Version="[0.1.0-dev.4]" />
+    <PackageReference Include="UnassertedLabs.Frame.Desktop" Version="[$(FrameVersion)]" />
     <EmbeddedResource Include="dispatch.ico" />
   </ItemGroup>
 </Project>

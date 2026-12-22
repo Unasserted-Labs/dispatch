@@ -169,7 +169,11 @@ def exercise(executable, root, background):
         try:
             until(host, healthy, "the local owner host")
             no_console(host.pid)
+            def launch_again(*flags):
+                subprocess.run([str(executable), *flags], cwd=root, env=env, check=True, timeout=15)
+
             if background:
+                launch_again("--background")
                 tray = until(host, lambda: windows({host.pid}, tray=True), "the tray callback window")
                 for _ in range(15):
                     require(not windows({host.pid}) and not children(host.pid),
@@ -177,10 +181,20 @@ def exercise(executable, root, background):
                     time.sleep(.2)
                 # Deliver the Shell_NotifyIcon left-click callback to this host only.
                 require(user.PostMessageW(tray[0][0], 0x8001, 1, 0x202), "Tray activation failed")
+            before = until(host, lambda: children(host.pid), "first renderer")
+            launch_again()
+            require(children(host.pid) == before, "Second launch duplicated the renderer")
+            panel = windows({host.pid}, tray=True)
             close_renderer(host)
+            if not panel:
+                require(host.wait(timeout=20) == 0, "Owner stranded without a tray")
+                return
             until(host, healthy, "mailbox health after window close")
             until(host, lambda: not children(host.pid), "renderer cleanup", timeout=5)
             no_console(host.pid)
+            launch_again()
+            close_renderer(host)
+            until(host, healthy, "health after reopening")
         finally:
             if host.poll() is None:
                 host.terminate()

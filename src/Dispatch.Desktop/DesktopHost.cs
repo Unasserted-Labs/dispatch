@@ -1,36 +1,24 @@
-using System.Diagnostics;
 using Frame;
 
 namespace Dispatch.Desktop;
 
 // The host owns the mailbox and tray. Each child owns a single FRAME application
 // and releases its WebView by exiting. Only the private stdin pipe carries pairing data.
-public sealed class DesktopHost(Func<string> issue, string origin, Action quit) : IDisposable
+public sealed class DesktopHost(DesktopSession session, Func<string> issue, string origin, Action quit)
 {
-    private readonly HashSet<Process> windows = [];
-    private volatile FrameTray? tray;
-    private bool disposed;
+    public const string AppId = "UnassertedLabs.Dispatch.Desktop";
 
-    public void Start(bool openWindow = true)
+    public void Start()
     {
         if (!Uri.TryCreate(origin, UriKind.Absolute, out var local) || !IsLocal(local) ||
             local.GetLeftPart(UriPartial.Authority) != origin)
             throw new InvalidOperationException("Expected a local Dispatch origin.");
 
-        try
-        {
-            tray = FrameTray.Create("Dispatch", [
-                new TrayMenuItem("Open Dispatch", () => Open(false)),
-                new TrayMenuItem("Review next", () => Open(true)),
-                new TrayMenuItem("Quit Dispatch", quit)
-            ], windowsIcon: OperatingSystem.IsWindows() ? Icon() : null,
-               notificationItem: 1, linuxIcon: "mail-unread", macLabel: "✉");
-        }
-        catch (PlatformNotSupportedException) when (openWindow)
-        {
-            Console.Error.WriteLine("Tray unavailable. Stop the background host explicitly after closing the window.");
-        }
-        if (openWindow) Open(false);
+        session.Start("Dispatch", () => origin + "/#pair=" + issue(), quit,
+            [new("Review next", () => session.Open("review", () => origin + "/focus/review#pair=" + issue()))],
+            windowsIcon: OperatingSystem.IsWindows() ? Icon() : null, notificationItem: 1,
+            linuxIcon: "mail-unread", macLabel: "✉",
+            windowsLauncher: Path.Combine(AppContext.BaseDirectory, "DispatchDesktop.exe"));
     }
 
     private static byte[] Icon()
@@ -43,60 +31,8 @@ public sealed class DesktopHost(Func<string> issue, string origin, Action quit) 
 
     public void Review()
     {
-        if (tray?.TryNotify("A conversation needs review.") != true)
-            Console.Error.WriteLine("Dispatch tray notifications unavailable.");
-    }
-
-    private void Open(bool focus)
-    {
-        var info = new ProcessStartInfo(Environment.ProcessPath!)
-        {
-            UseShellExecute = false, RedirectStandardInput = true, CreateNoWindow = true
-        };
-        if (Path.GetFileNameWithoutExtension(info.FileName).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
-            info.ArgumentList.Add(Path.GetFullPath(Environment.GetCommandLineArgs()[0]));
-        info.ArgumentList.Add("--window");
-        lock (windows)
-        {
-            if (disposed) return;
-            Process? child = null;
-            try
-            {
-                var url = origin + (focus ? "/focus/review" : "/") + "#pair=" + issue();
-                child = Process.Start(info) ?? throw new InvalidOperationException();
-                child.StandardInput.WriteLine(url);
-                child.StandardInput.Flush();
-                windows.Add(child);
-                child.Exited += WindowExited;
-                child.EnableRaisingEvents = true;
-            }
-            catch (Exception error)
-            {
-                if (child != null)
-                {
-                    windows.Remove(child);
-                    CloseWriter(child);
-                    child.Dispose();
-                }
-                Console.Error.WriteLine($"Cannot open Dispatch window ({error.GetType().Name}).");
-            }
-        }
-    }
-
-    private void WindowExited(object? sender, EventArgs args)
-    {
-        lock (windows)
-        {
-            if (sender is not Process child || !windows.Remove(child)) return;
-            CloseWriter(child);
-            child.Dispose();
-        }
-    }
-
-    private static void CloseWriter(Process child)
-    {
-        try { child.StandardInput.Close(); }
-        catch (IOException) { } // A renderer may have already closed its read end.
+        if (!session.TryNotify("A conversation needs review."))
+            DesktopLog.Write(AppId, DesktopEvent.NotificationFailed);
     }
 
     private static bool IsLocal(Uri uri) =>
@@ -131,7 +67,7 @@ public sealed class DesktopHost(Func<string> issue, string origin, Action quit) 
                 AdditionalPaths = focus ? ["/"] : [],
                 ExternalLink = link => SystemBrowser.TryOpen(link, ApprovedLink)
             };
-            var app = new FrameApp(new SystemWebView("Dispatch"));
+            var app = FrameDesktop.Create("Dispatch");
             Environment.ExitCode = app.Run(ui =>
             {
                 var window = ui.Open("dispatch", options, w =>
@@ -144,43 +80,13 @@ public sealed class DesktopHost(Func<string> issue, string origin, Action quit) 
                         return "ok";
                     });
                 });
-                // A host exit (including a crash) closes the writer. Never accept a
-                // second URL or a command from the pipe.
-                _ = Task.Run(() =>
-                {
-                    try { Console.ReadLine(); }
-                    catch (IOException) { }
-                    ui.Post(() => { if (!window.IsClosed) window.Close(); });
-                });
+                DesktopSession.WatchOwner(ui, window);
             });
         }
-        catch (Exception error)
+        catch (Exception)
         {
-            Console.Error.WriteLine($"Dispatch window failed ({error.GetType().Name}).");
+            DesktopLog.Write(AppId, DesktopEvent.RendererFailed);
             Environment.ExitCode = 1;
-        }
-    }
-
-    public void Dispose()
-    {
-        Process[] remaining;
-        lock (windows)
-        {
-            if (disposed) return;
-            disposed = true;
-            remaining = [.. windows];
-            windows.Clear();
-        }
-        tray?.Dispose();
-        foreach (var child in remaining) CloseWriter(child);
-        foreach (var child in remaining)
-        {
-            try
-            {
-                if (!child.WaitForExit(3000)) child.Kill();
-            }
-            catch (InvalidOperationException) { } // Already exited.
-            finally { child.Dispose(); }
         }
     }
 }

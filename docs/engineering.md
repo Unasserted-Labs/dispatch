@@ -50,7 +50,11 @@ The embedded UI and `/frame.js` come from the same loopback listener. The bridge
 
 On Windows the SDK creates a GUI apphost, `DispatchDesktop.exe`, and a console apphost, `Dispatch.exe`, for the same self-contained application directory. The former also handles `--background` without a terminal. The latter retains interactive CLI and redirected MCP stdio. Generated grants point to the console executable.
 
-Windows requires WebView2. Linux needs WebKitGTK 4.1, GTK 3, libnotify.so.4, a graphical desktop with legacy status icons and notify-send for notifications. On Ubuntu install libwebkit2gtk-4.1-0, libnotify4 and libnotify-bin. macOS uses WebKit and an AppKit status menu via osascript. On desktops without a tray, stop the host from its terminal. Test Linux with xvfb-run -a bash tests/desktop-smoke.sh /path/to/Dispatch.
+Windows requires WebView2. Linux needs WebKitGTK 4.1, GTK 3, libnotify.so.4, a graphical desktop with legacy status icons and notify-send for notifications. On Ubuntu install libwebkit2gtk-4.1-0, libnotify4 and libnotify-bin. macOS uses WebKit and an AppKit status menu via osascript. Without a usable tray the last close stops the owner. The Linux crash test runs with an isolated XEmbed panel in CI.
+
+DesktopSession elects one owner before the mailbox or launch files are touched. Reopening an active role requests focus. Background duplicates exit silently. On Windows the tray offers **Start with Windows** for the packaged GUI launcher, disabled until selected. Fixed lifecycle events rotate under `%LOCALAPPDATA%/UnassertedLabs.Dispatch.Desktop/logs`. The GUI suppresses console logging. Headless and MCP entry points bypass the desktop session.
+
+Only FRAME selects the provider. To test a compatible replacement set FRAME_REVISION to its full commit and FrameVersion to its matching package version before preparing and building. CI also publishes the renderer with a simulated document backend and verifies the mounted reply without any production provider files.
 
 ## 8. Remote owner
 
