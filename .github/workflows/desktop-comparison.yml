@@ -27,7 +27,7 @@ jobs:
       - name: Install isolated X11 tools and system WebView
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb xauth xdotool x11-utils openbox python3-xlib libwebkit2gtk-4.1-0 libnotify4 libnotify-bin
+          sudo apt-get install -y dbus-daemon xvfb xauth xdotool x11-utils openbox python3-xlib libwebkit2gtk-4.1-0 libnotify4 libnotify-bin
           dpkg-query -W libwebkit2gtk-4.1-0
       - uses: actions/checkout@v4
         with:
@@ -40,7 +40,7 @@ jobs:
       - name: Exercise tray-only startup and the in-app close button
         run: |
           export PYTHONPATH="$(echo .frame/*/benchmarks)"
-          xvfb-run -a -s "-screen 0 1600x1100x24" bash -c 'openbox & sleep 1; /usr/bin/python3 tests/tray-lifetime.py artifacts/linux-x64/Dispatch'
+          dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1100x24" bash -c 'openbox & sleep 1; /usr/bin/python3 tests/tray-lifetime.py artifacts/linux-x64/Dispatch'
       - name: Measure both builds in fresh displays on the same machine
         shell: bash
         run: |
@@ -49,7 +49,7 @@ jobs:
             export LABEL APP
             du -sb "$APP"
             tar -czf - -C "$APP" . | wc -c
-            xvfb-run -a -s "-screen 0 1600x1100x24" bash -c 'openbox & sleep 1; /usr/bin/python3 .frame/*/benchmarks/bench_apps.py dispatch "$APP/Dispatch" "$LABEL"' | tee "artifacts/$LABEL.ndjson"
+            dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1100x24" bash -c 'openbox & sleep 1; /usr/bin/python3 .frame/*/benchmarks/bench_apps.py dispatch "$APP/Dispatch" "$LABEL"' | tee "artifacts/$LABEL.ndjson"
           done
       - uses: actions/upload-artifact@v4
         if: always()

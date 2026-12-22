@@ -10,6 +10,22 @@ from time import sleep
 from bench_apps import health, released, tree, wait_for, window, x11
 from tray_driver import TrayDriver
 
+def app_children(host):
+    # A display can start an accessibility bus or other desktop helpers. Inspect
+    # executable names only, never arguments, and require all renderers to exit.
+    children = []
+    for pid, _ in tree(host.pid):
+        if pid == host.pid:
+            continue
+        try:
+            name = Path(f"/proc/{pid}/comm").read_text().strip()
+        except FileNotFoundError:
+            continue
+        if name.startswith(("Dispatch", "WebKit", "bwrap")):
+            children.append(name)
+    return children
+
+
 with socket.socket() as sock:
     sock.bind(("127.0.0.1", 0))
     port = sock.getsockname()[1]
@@ -27,20 +43,22 @@ with tempfile.TemporaryDirectory() as profile:
         wait_for(lambda: health(port), 60, "startup", host)
         tray.wait_for_icon()
         sleep(1)
-        assert len(tree(host.pid)) == 1 and not window("dispatch")
+        assert not app_children(host), "Unexpected renderer at startup"
+        assert not window("dispatch") and not window("dispatch", True), "Visible background window"
         tray.review()
         review = wait_for(lambda: window("dispatch", True), 20, "focused review", host)
+        assert app_children(host), "Expected a separate renderer"
         sleep(4)
         x11("xdotool", "windowactivate", "--sync", review[0], "mousemove",
             "--window", review[0], str(review[1] - 35), "28", "click", "1")
-        wait_for(lambda: len(tree(host.pid)) == 1 and not window("dispatch", True), 15, "in-app close", host)
+        wait_for(lambda: not app_children(host) and not window("dispatch", True), 15, "in-app close", host)
         assert health(port)
         tray.open()
         wait_for(lambda: window("dispatch"), 20, "full workspace", host)
         sleep(3)
         tray.quit()
         assert host.wait(timeout=20) == 0
-        wait_for(lambda: released(port) and not tree(host.pid), 15, "owner and child shutdown")
+        wait_for(lambda: released(port) and not app_children(host) and not window("dispatch"), 15, "owner and child shutdown")
         print("PASS tray-only launch, review close, reopen and quit with a live window")
     finally:
         if host.poll() is None:
