@@ -76,8 +76,8 @@ def main():
             with client.open(url, timeout=3) as response:
                 return response.read()
 
-        def wait_for(check, description, process, seconds=180):
-            deadline = time.monotonic() + seconds
+        def wait_for(check, description, process):
+            print(f"Checking {description}", flush=True)
             last_error = None
             while time.monotonic() < deadline:
                 if process.poll() is not None:
@@ -113,6 +113,9 @@ def main():
         with log_path.open("w", encoding="utf-8") as log:
             kwargs = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
             started_at = time.time()
+            # All readiness probes belong to a single launch. A stalled service
+            # should not reset the deadline for every downstream dependency.
+            deadline = time.monotonic() + 180
             process = subprocess.Popen(
                 # Aspire 17 redirects dotnet run through its CLI, which runs the
                 # development (Debug) AppHost. Do not pass a Release/no-build
@@ -133,6 +136,7 @@ def main():
                 request = urllib.request.Request(WEB + "/session", method="POST",
                     data=json.dumps({"token": token}).encode(),
                     headers={"Content-Type": "application/json", "X-Dispatch-UI": "1", "Origin": WEB})
+                print("Pairing the browser through the Vite proxy", flush=True)
                 with client.open(request, timeout=5) as response:
                     assert json.load(response)["paired"]
                 request = urllib.request.Request(WEB + "/api/action", method="POST",
@@ -151,9 +155,14 @@ def main():
             finally:
                 for sentinel in atlas_sentinels:
                     sentinel.close()
+                print("Stopping the Aspire process tree", flush=True)
                 if os.name == "nt":
-                    subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"],
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+                    try:
+                        subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"], timeout=15,
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+                    except subprocess.TimeoutExpired:
+                        print("Windows process tree cleanup timed out", flush=True)
+                        process.kill()
                 else:
                     try:
                         os.killpg(process.pid, signal.SIGTERM)
