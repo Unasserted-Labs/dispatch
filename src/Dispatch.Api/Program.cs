@@ -1,168 +1,242 @@
 using System.Diagnostics;
 using System.Reflection;
 using System.Text.Json;
-using Dispatch.Agents;
 using Dispatch.Application;
-using Dispatch.Domain;
-using Dispatch.Integrations;
-using Dispatch.Mail;
 using Dispatch.Persistence;
+using Dispatch.Domain;
 using Dispatch.Security;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.StaticFiles;
 
-if (args.Contains("--mcp")) { await DispatchMcp.Run(args); return; }
-var noBrowser = args.Contains("--no-browser");
-var builder = WebApplication.CreateBuilder(args.Where(a => a != "--no-browser").ToArray());
-noBrowser |= builder.Configuration.GetValue<bool>("Dispatch:NoBrowser");
-builder.AddServiceDefaults();
-builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning); // OAuth query strings and message bodies must not enter request logs.
-var port = builder.Configuration.GetValue("Dispatch:Port", 5288);
-if (port is < 1024 or > 65535) throw new InvalidOperationException("Choose a local port between 1024 and 65535.");
-var address = $"http://127.0.0.1:{port}";
-var uiOrigin = builder.Configuration["Dispatch:UiOrigin"] ?? address;
-builder.WebHost.UseUrls(address).ConfigureKestrel(o => o.Limits.MaxRequestBodySize = 1024 * 1024);
-var dataDirectory = builder.Configuration["Dispatch:DataDirectory"] ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Unasserted", "DispatchV2");
-var store = new DispatchStore(dataDirectory); builder.Services.AddSingleton(store);
-var keyDirectory = Path.Combine(store.DataDirectory, "protection-keys"); Directory.CreateDirectory(keyDirectory);
-if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(keyDirectory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-builder.Services.AddDataProtection().SetApplicationName("Unasserted.Dispatch").PersistKeysToFileSystem(new DirectoryInfo(keyDirectory));
-builder.Services.AddHttpClient("openai", client => client.Timeout = TimeSpan.FromMinutes(2)).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
-builder.Services.AddCors(o => o.AddDefaultPolicy(p => p.WithOrigins(uiOrigin).AllowAnyHeader().AllowAnyMethod().AllowCredentials()));
-builder.Services.AddSingleton<LocalAccess>(); builder.Services.AddSingleton<ConnectionSettings>();
-builder.Services.AddTransient(sp => sp.GetRequiredService<ConnectionSettings>().Current.Service); builder.Services.AddSingleton<ChatGptSession>();
-builder.Services.AddSingleton<ReplyWriter>();
-builder.Services.AddHostedService<DispatchWorker>();
-var app = builder.Build();
-_ = app.Services.GetRequiredService<ConnectionSettings>();
-if (store.List().Count == 0) store.Create("My workspace");
-var owner = app.Services.GetRequiredService<LocalAccess>();
-var launchUrl = uiOrigin.TrimEnd('/') + "/#pair=" + owner.Bootstrap;
-var launchFile = Path.Combine(store.DataDirectory, "owner-launch.txt"); File.WriteAllText(launchFile, launchUrl);
-if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(launchFile, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-
-app.Use(async (ctx, next) => {
-    try
+#if !DISPATCH_HEADLESS
+if (args.Contains("--window"))
+{
+    if(OperatingSystem.IsWindows())
     {
-        // Aspire can probe its generated endpoint using localhost. Only the public health check accepts that host.
-        var localHealthProbe = ctx.Request.Host.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
-            && (ctx.Request.Path == "/health" || ctx.Request.Path == "/alive") && (ctx.Request.Method is "GET" or "HEAD");
-        if (ctx.Request.Host.Host != "127.0.0.1" && !localHealthProbe) { ctx.Response.StatusCode = 400; return; }
-        ctx.Response.Headers["X-Content-Type-Options"] = "nosniff";
-        ctx.Response.Headers["Referrer-Policy"] = "no-referrer";
-        ctx.Response.Headers["X-Frame-Options"] = "DENY";
-        ctx.Response.Headers["Cache-Control"] = "no-store";
-        ctx.Response.Headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'";
-        var origin = ctx.Request.Headers.Origin.ToString();
-        if (origin.Length > 0 && origin != uiOrigin && origin != address) throw new DomainError("Origin not allowed.", 403);
-        if (ctx.Request.Path.StartsWithSegments("/agent") && origin.Length > 0) throw new DomainError("Agent connections are not browser sessions.", 403);
-        if (ctx.Request.Method is not ("GET" or "HEAD" or "OPTIONS") && !ctx.Request.Path.StartsWithSegments("/agent") && ctx.Request.Headers["X-Dispatch-UI"] != "1") throw new DomainError("A same-origin UI request is required.", 403);
-        await next();
+        var renderer = new Thread(Dispatch.Desktop.DesktopHost.Render);
+        renderer.SetApartmentState(ApartmentState.STA);
+        renderer.Start();
+        renderer.Join();
     }
-    catch (DomainError error) { ctx.Response.StatusCode = error.Status; await ctx.Response.WriteAsJsonAsync(new { error = error.Message }); }
-    catch (JsonException) { ctx.Response.StatusCode = 400; await ctx.Response.WriteAsJsonAsync(new { error = "Invalid JSON request." }); }
-    catch (Exception error) when (!ctx.Response.HasStarted) {
-        app.Logger.LogError("Request failed ({Kind}). Sensitive request content was not logged.", error.GetType().Name);
-        ctx.Response.StatusCode = 500; await ctx.Response.WriteAsJsonAsync(new { error = "The operation failed. No partial workspace mutation was committed." });
+    else Dispatch.Desktop.DesktopHost.Render();
+    return;
+}
+#endif
+if (args.Contains("--mcp")) { await Dispatch.Integrations.DispatchMcp.Run(args); return; }
+#if !DISPATCH_HEADLESS
+var gui = OperatingSystem.IsWindows() &&
+    string.Equals(Path.GetFileName(Environment.ProcessPath), "DispatchDesktop.exe", StringComparison.OrdinalIgnoreCase);
+if (gui)
+{
+    try { await RunHost(args); }
+    catch (Exception)
+    {
+        Frame.DesktopLog.Write(Dispatch.Desktop.DesktopHost.AppId, Frame.DesktopEvent.StartupFailed);
+        Environment.ExitCode = 1;
     }
-});
-app.UseCors();
-app.MapDefaultEndpoints();
-app.MapPost("/session", (JsonElement body, HttpContext ctx, LocalAccess access) => {
-    access.Pair(Rules.Required(body, "token", 256), ctx.Response); File.Delete(launchFile); return Results.Ok(new { paired = true });
-});
-app.MapGet("/api/workspaces", (HttpContext ctx, LocalAccess access) => { access.Owner(ctx.Request); return Results.Json(store.List(), DispatchStore.Json); });
-app.MapPost("/api/workspaces", (JsonElement body, HttpContext ctx, LocalAccess access) => { access.Owner(ctx.Request); return Results.Json(store.Create(Rules.Required(body, "name", 120)), DispatchStore.Json); });
-app.MapPost("/api/action", (JsonElement body, HttpContext ctx, LocalAccess access, DispatchService service) => {
-    var actor = access.Owner(ctx.Request); var input = body.TryGetProperty("input", out var value) ? value : JsonSerializer.SerializeToElement(new { });
-    return Results.Json(service.Execute(Rules.Required(body, "workspaceId"), Rules.Required(body, "operation"), input, actor), DispatchStore.Json);
-});
-app.MapPost("/api/mail/test", async (HttpContext ctx, LocalAccess access, ConnectionSettings connections, CancellationToken ct) => {
-    access.Owner(ctx.Request);
-    JsonElement? input = ctx.Request.HasJsonContentType() ? await ctx.Request.ReadFromJsonAsync<JsonElement>(ct) : null;
-    return Results.Json(await connections.Test(input, ct));
-});
-app.MapGet("/api/settings", (HttpContext ctx, LocalAccess access, ConnectionSettings connections, ChatGptSession session) => {
-    access.Owner(ctx.Request);
-    var profile = connections.Current;
-    var mail = profile.Mail;
-    return Results.Json(new { profile.Revision, profile.LocalMail, profile.LocalKey, mailbox = mail,
-        passwordConfigured = mail.Password.Length > 0, app = store.Get("app", new AppSettings()), mail = mail.PublicStatus, chatGpt = session.Status,
-        aiPaused = store.Get("ai-paused", ""), mailStatus = store.Get("mail-status", "Inbox monitoring is off until explicitly configured."), grants = access.ListGrants(),
-        apiKeyConfigured = profile.ApiKey != null }, DispatchStore.Json);
-});
-app.MapPut("/api/settings", async (JsonElement body, HttpContext ctx, LocalAccess access, ConnectionSettings connections, CancellationToken ct) => {
-    access.Owner(ctx.Request);
-    var provider = Rules.Text(body, "aiProvider", 20, "Demo"); if (provider is not ("Demo" or "ChatGPT" or "OpenAI")) throw new DomainError("Unknown AI provider.");
-    var mailbox = Rules.Text(body, "mailboxWorkspace"); if (mailbox.Length > 0) store.Read(mailbox);
-    var settings = new AppSettings(provider, Rules.Text(body, "model", 160), mailbox);
-    await connections.Save(body, settings, ct);
-    return Results.Json(new { settings.AiProvider, settings.Model, settings.MailboxWorkspace, connections.Current.Revision }, DispatchStore.Json);
-});
-app.MapPost("/api/connections", (JsonElement body, HttpContext ctx, LocalAccess access) => {
-    access.Owner(ctx.Request);
-    var grant = access.CreateGrant(Rules.Required(body, "workspaceId"), Rules.Required(body, "name", 120), Rules.Flag(body, "canWrite"));
-    var command = Environment.ProcessPath;
-    var usesDotnetHost = string.Equals(Path.GetFileNameWithoutExtension(command), "dotnet", StringComparison.OrdinalIgnoreCase);
-    var entryAssembly = usesDotnetHost ? Path.GetFullPath(Environment.GetCommandLineArgs()[0]) : null;
-    var canLaunch = !string.IsNullOrEmpty(command) && File.Exists(command)
-        && (!usesDotnetHost || !string.IsNullOrEmpty(entryAssembly) && File.Exists(entryAssembly));
-    object? configuration = canLaunch ? new {
-        mcpServers = new {
-            dispatch = new {
-                command,
-                args = usesDotnetHost ? new[] { entryAssembly!, "--mcp" } : new[] { "--mcp" },
-                env = new Dictionary<string, string> { ["DISPATCH_URL"] = address, ["DISPATCH_AGENT_TOKEN"] = grant.Token }
+    return;
+}
+#endif
+await RunHost(args);
+
+static async Task RunHost(string[] args)
+{
+    var noBrowser = args.Contains("--no-browser");
+    var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+    {
+        Args = args.Where(a => a is not ("--no-browser" or "--desktop" or "--browser" or "--background")).ToArray(),
+#if !DISPATCH_HEADLESS
+        ContentRootPath = Assembly.GetExecutingAssembly().GetName().Name == "Dispatch" ? AppContext.BaseDirectory : null
+#endif
+    });
+    noBrowser |= builder.Configuration.GetValue<bool>("Dispatch:NoBrowser");
+
+    builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning); // OAuth query strings and message bodies must not enter request logs.
+    var port = builder.Configuration.GetValue("Dispatch:Port", 5288);
+    if (port is < 1024 or > 65535) throw new InvalidOperationException("Choose a local port between 1024 and 65535.");
+    var address = $"http://127.0.0.1:{port}";
+    var uiOrigin = builder.Configuration["Dispatch:UiOrigin"] ?? address;
+    if (!Uri.TryCreate(uiOrigin, UriKind.Absolute, out var ui) || ui.Host != "127.0.0.1" || ui.Scheme != "http" ||
+        ui.UserInfo.Length > 0 || uiOrigin != ui.GetLeftPart(UriPartial.Authority))
+        throw new InvalidOperationException("Use a loopback HTTP UI origin on 127.0.0.1.");
+    var remote = RemoteOwner.Read(builder.Configuration,port);
+    if(remote!=null) noBrowser=true;
+    var assembly = Assembly.GetExecutingAssembly();
+#if !DISPATCH_HEADLESS
+    var background = args.Contains("--background");
+    var desktopMode = !noBrowser && !args.Contains("--browser") &&
+        (background || args.Contains("--desktop") || assembly.GetName().Name == "Dispatch");
+    using var session = desktopMode ? Frame.DesktopSession.Acquire(Dispatch.Desktop.DesktopHost.AppId, background) : null;
+    if (desktopMode && session == null) return;
+    if (desktopMode) builder.Logging.ClearProviders();
+#endif
+    builder.WebHost.ConfigureKestrel(o=>{
+        o.Limits.MaxRequestBodySize=1024*1024;
+        o.Listen(System.Net.IPAddress.Loopback,port);
+        if(remote!=null) o.ListenAnyIP(remote.Origin.Port,endpoint=>endpoint.UseHttps(remote.Certificate));
+    });
+    var basePath = builder.Configuration["Dispatch:DataDirectory"] ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Unasserted");
+    var root = Path.GetFullPath(Path.Combine(basePath, "DispatchMailboxV1"));
+    Directory.CreateDirectory(root);
+    if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(root, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+    var keys = new DirectoryInfo(Path.Combine(root, "keys"));
+    keys.Create();
+    var protection = builder.Services.AddDataProtection().SetApplicationName("Unasserted.Dispatch.Mailbox").PersistKeysToFileSystem(keys);
+    if (OperatingSystem.IsWindows()) protection.ProtectKeysWithDpapi();
+    var provider = builder.Configuration["Database:Provider"] ?? "SQLite";
+    var connection = builder.Configuration["Database:ConnectionString"] ??
+        (provider.Equals("SQLite",StringComparison.OrdinalIgnoreCase) ? DatabaseSettings.Local(root).ConnectionString :
+        throw new InvalidOperationException("Database:ConnectionString required."));
+    builder.Services.AddSingleton(sp => new Mailbox(root, sp.GetRequiredService<IDataProtectionProvider>(), address,
+        database: new DatabaseSettings(provider, connection)));
+    builder.Services.AddSingleton<LocalAccess>();
+    builder.Services.AddHostedService<MailboxWorker>();
+    builder.Services.AddCors(o => o.AddDefaultPolicy(p => p.WithOrigins(uiOrigin).AllowAnyHeader().AllowAnyMethod().AllowCredentials()));
+    var app = builder.Build();
+    _ = app.Services.GetRequiredService<Mailbox>();
+    var owner = app.Services.GetRequiredService<LocalAccess>();
+    var launchUrl = uiOrigin.TrimEnd('/') + "/#pair=" + owner.Bootstrap;
+    var launchFile = Path.Combine(root, "owner-launch.txt");
+    var browserFile = Path.Combine(root, "owner-launch.html");
+    File.WriteAllText(launchFile, launchUrl);
+    if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(launchFile, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+
+    app.Use(async (ctx, next) =>
+    {
+        try
+        {
+            // Aspire can probe its generated endpoint using localhost. Only the public health check accepts that host.
+            var localHealthProbe = ctx.Request.Host.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
+                && (ctx.Request.Path == "/health" || ctx.Request.Path == "/alive") && (ctx.Request.Method is "GET" or "HEAD");
+            if(remote!=null && ctx.Connection.LocalPort==remote.Origin.Port) remote.Validate(ctx);
+            else if (ctx.Connection.LocalPort!=port || !System.Net.IPAddress.IsLoopback(ctx.Connection.RemoteIpAddress!) ||
+                (ctx.Request.Host.Host != "127.0.0.1" && !localHealthProbe)) { ctx.Response.StatusCode = 400; return; }
+            ctx.Response.Headers["X-Content-Type-Options"] = "nosniff";
+            ctx.Response.Headers["Referrer-Policy"] = "no-referrer";
+            ctx.Response.Headers["X-Frame-Options"] = "DENY";
+            ctx.Response.Headers["Cache-Control"] = "no-store";
+            ctx.Response.Headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; frame-src 'none'; base-uri 'none'; object-src 'none'";
+            var origin = ctx.Request.Headers.Origin.ToString();
+            if (origin.Length > 0 && (ctx.Request.IsHttps ? origin!=remote?.Origin.GetLeftPart(UriPartial.Authority) : origin != uiOrigin && origin != address)) throw new DomainError("Origin not allowed.", 403);
+            if (ctx.Request.Path.StartsWithSegments("/agent") && origin.Length > 0) throw new DomainError("Agent connections are not browser sessions.", 403);
+            if (ctx.Request.Method is not ("GET" or "HEAD" or "OPTIONS") && !ctx.Request.Path.StartsWithSegments("/agent") && ctx.Request.Headers["X-Dispatch-UI"] != "1") throw new DomainError("A same-origin UI request is required.", 403);
+            await next();
+        }
+        catch (Dispatch.Agents.ProviderFailure error) { ctx.Response.StatusCode = 502; await ctx.Response.WriteAsJsonAsync(new { error = error.Message }); }
+        catch (DomainError error) { ctx.Response.StatusCode = error.Status; await ctx.Response.WriteAsJsonAsync(new { error = error.Message }); }
+        catch (BadHttpRequestException error) { ctx.Response.StatusCode = error.StatusCode; await ctx.Response.WriteAsJsonAsync(new { error = "Invalid request." }); }
+        catch (JsonException) { ctx.Response.StatusCode = 400; await ctx.Response.WriteAsJsonAsync(new { error = "Invalid JSON request." }); }
+        catch (Exception error) when (!ctx.Response.HasStarted)
+        {
+            app.Logger.LogError("Request failed ({Kind}). Sensitive request content was not logged.", error.GetType().Name);
+            ctx.Response.StatusCode = 500; await ctx.Response.WriteAsJsonAsync(new { error = "The operation failed. Check Activity before retrying." });
+        }
+    });
+    app.UseCors();
+    app.MapGet("/health", () => new { status = "ok" });
+    app.MapGet("/alive", () => Results.Ok());
+    app.MapPost("/session", (JsonElement body, HttpContext ctx, LocalAccess access) =>
+    {
+        if(ctx.Request.IsHttps) {remote!.Login(Rules.Required(body,"token",256),ctx.Response);return Results.Ok(new {paired=true});}
+        access.Pair(Rules.Required(body, "token", 256), ctx.Response);
+        if (owner.Bootstrap == "")
+        {
+            File.Delete(launchFile);
+            File.Delete(browserFile);
+        }
+        return Results.Ok(new { paired = true });
+    });
+
+    app.MapPost("/session/logout", (HttpContext ctx) => {
+        if(!ctx.Request.IsHttps || remote==null) return Results.NotFound();
+        remote.Logout(ctx);
+        return Results.Ok();
+    });
+    app.MapPost("/api/action", async (JsonElement body, HttpContext ctx, LocalAccess access, Mailbox mailbox, CancellationToken ct) =>
+    {
+        if(ctx.Request.IsHttps) remote!.Authorize(ctx.Request,Rules.Required(body,"operation",80));
+        else access.Owner(ctx.Request);
+        return Results.Json(await mailbox.Execute(body, null, ct, ctx.Response));
+    });
+    app.MapGet("/auth/callback", async (HttpContext ctx, Mailbox mailbox, CancellationToken ct) =>
+    {
+        await mailbox.CompleteOAuth(ctx.Request, ct);
+        return Results.Redirect(uiOrigin);
+    });
+    app.MapPost("/agent/action", async (JsonElement body, HttpContext ctx, Mailbox mailbox, CancellationToken ct) =>
+        Results.Json(await mailbox.Execute(body, ctx.Request.Headers.Authorization.ToString(), ct)));
+    // The standalone executable embeds the same React app. Development uses Vite; no second backend exists.
+    var embedded = assembly.GetManifestResourceNames().Where(n => n.StartsWith("DispatchUi/", StringComparison.Ordinal)).ToDictionary(n => n[11..].Replace('\\', '/'), n => n, StringComparer.Ordinal);
+#if !DISPATCH_HEADLESS
+    if (desktopMode)
+    {
+        if (uiOrigin != address || !embedded.ContainsKey("index.html"))
+            throw new InvalidOperationException("Desktop mode requires the embedded UI served by this process.");
+        app.MapGet("/frame.js", () => Results.Text(Frame.FrameScript.Source, "application/javascript"));
+    }
+#endif
+    var contentTypes = new FileExtensionContentTypeProvider();
+    app.MapFallback("/{**path}", async (HttpContext ctx) =>
+    {
+        if (ctx.Request.Path.StartsWithSegments("/api") || ctx.Request.Path.StartsWithSegments("/agent") || ctx.Request.Path.StartsWithSegments("/auth")) { ctx.Response.StatusCode = 404; return; }
+        var path = ctx.Request.Path.Value?.TrimStart('/') ?? "";
+        if (!embedded.TryGetValue(path, out var resource) && Path.HasExtension(path)) { ctx.Response.StatusCode = 404; return; }
+        if (resource is null && !embedded.TryGetValue("index.html", out resource))
+        {
+            ctx.Response.ContentType = "text/plain"; await ctx.Response.WriteAsync("DISPATCH API is running. Start the React UI with npm run dev, or use a standalone build."); return;
+        }
+        if (!contentTypes.TryGetContentType(resource, out var type)) type = "application/octet-stream";
+        ctx.Response.ContentType = type;
+        await using var stream = assembly.GetManifestResourceStream(resource)!;
+#if !DISPATCH_HEADLESS
+        if (desktopMode && resource == embedded["index.html"])
+        {
+            using var reader = new StreamReader(stream);
+            var html = await reader.ReadToEndAsync(ctx.RequestAborted);
+            await ctx.Response.WriteAsync(html.Replace("<head>", "<head><script src=\"/frame.js\"></script>"), ctx.RequestAborted);
+            return;
+        }
+#endif
+        await stream.CopyToAsync(ctx.Response.Body, ctx.RequestAborted);
+    });
+#if !DISPATCH_HEADLESS
+    var desktop = desktopMode ? new Dispatch.Desktop.DesktopHost(session!,owner.IssueWindow,uiOrigin,app.Lifetime.StopApplication) : null;
+    if(desktop!=null) app.Services.GetRequiredService<Mailbox>().ReviewReady += desktop.Review;
+#endif
+    app.Lifetime.ApplicationStarted.Register(() =>
+    {
+        Console.WriteLine("DISPATCH_READY=" + address);
+        Console.WriteLine("Private browser launch link: " + launchFile);
+#if !DISPATCH_HEADLESS
+        if (desktop != null)
+        {
+            try { desktop.Start(); }
+            catch (PlatformNotSupportedException)
+            {
+                app.Logger.LogError("Tray unavailable. Use --no-browser for a headless worker.");
+                Environment.ExitCode = 1;
+                app.Lifetime.StopApplication();
             }
         }
-    } : null;
-    return Results.Json(new { grant.Id, grant.Name, grant.WorkspaceId, grant.CanWrite, grant.Token, grant.Warning, configuration }, DispatchStore.Json);
-});
-app.MapDelete("/api/connections/{id}", (string id, HttpContext ctx, LocalAccess access) => { access.Owner(ctx.Request); access.Revoke(id); return Results.NoContent(); });
-app.MapPost("/auth/start", (JsonElement body, HttpContext ctx, LocalAccess access, ChatGptSession session) => {
-    access.Owner(ctx.Request); return Results.Json(session.Begin(ctx.Response, Rules.Flag(body, "switchAccount")), DispatchStore.Json);
-});
-app.MapGet("/auth/callback", async (HttpContext ctx, ChatGptSession session, CancellationToken ct) => {
-    await session.Complete(ctx.Request, ct); ctx.Response.Cookies.Delete("dispatch-auth-state", new CookieOptions { Path = "/auth" }); return Results.Redirect(session.UiUrl);
-});
-app.MapPost("/auth/disconnect", async (HttpContext ctx, LocalAccess access, ChatGptSession session, CancellationToken ct) => {
-    access.Owner(ctx.Request); return Results.Json(await session.Disconnect(ct), DispatchStore.Json);
-});
-app.MapGet("/api/models", async (HttpContext ctx, LocalAccess access, ChatGptSession session, CancellationToken ct) => { access.Owner(ctx.Request); return Results.Json(await session.Models(ct), DispatchStore.Json); });
-app.MapGet("/agent/catalog", (HttpContext ctx, LocalAccess access) => {
-    var grant = access.Agent(ctx.Request); var workspace = store.Read(grant.WorkspaceId!);
-    return Results.Json(new { workspace = new { workspace.Id, workspace.Name, workspace.Revision }, grant.CanWrite, grant.GrantId,
-        server = DispatchMcp.Capabilities(),
-        delegatedCampaignIds = workspace.Campaigns.Where(c => grant.CanWrite && grant.GrantId != null &&
-            c.SelectionGrantId == grant.GrantId && !Rules.MembershipLocked(workspace,c)).Select(c => c.Id),
-        allowed = DispatchService.Available(grant),
-        guidance = "Compare tools/list with bridge and server tools. Restart the MCP process and refresh the client after upgrades. 401 means reconnect, 403 means insufficient scope, 409 means refresh records before retrying. Selection requires campaign delegation. Owner reviews setup, contact permission, keys and sending.",
-        catalog = DispatchService.Catalog, examples = ActionExamples.All }, DispatchStore.Json);
-});
-app.MapPost("/agent/action", (JsonElement body, HttpContext ctx, LocalAccess access, DispatchService service) => {
-    var grant = access.Agent(ctx.Request); var input = body.TryGetProperty("input", out var value) ? value : JsonSerializer.SerializeToElement(new { });
-    if (body.TryGetProperty("workspaceId", out var requested) && requested.GetString() != grant.WorkspaceId) throw new DomainError("This token is scoped to another workspace.", 403);
-    return Results.Json(service.Execute(grant.WorkspaceId!, Rules.Required(body, "operation"), input, grant), DispatchStore.Json);
-});
-
-// The standalone executable embeds the same React app. Development uses Vite; no second backend exists.
-var assembly = Assembly.GetExecutingAssembly();
-var embedded = assembly.GetManifestResourceNames().Where(n => n.StartsWith("DispatchUi/", StringComparison.Ordinal)).ToDictionary(n => n[11..].Replace('\\','/'), n => n, StringComparer.Ordinal);
-var contentTypes = new FileExtensionContentTypeProvider();
-app.MapFallback("/{**path}", async (HttpContext ctx) => {
-    if (ctx.Request.Path.StartsWithSegments("/api") || ctx.Request.Path.StartsWithSegments("/agent") || ctx.Request.Path.StartsWithSegments("/auth")) { ctx.Response.StatusCode = 404; return; }
-    var path = ctx.Request.Path.Value?.TrimStart('/') ?? "";
-    if (!embedded.TryGetValue(path, out var resource) && Path.HasExtension(path)) { ctx.Response.StatusCode = 404; return; }
-    if (resource is null && !embedded.TryGetValue("index.html", out resource)) {
-        ctx.Response.ContentType = "text/plain"; await ctx.Response.WriteAsync("DISPATCH API is running. Start the React UI with npm run dev, or use a standalone build."); return;
-    }
-    if (!contentTypes.TryGetContentType(resource, out var type)) type = "application/octet-stream";
-    ctx.Response.ContentType = type;
-    await using var stream = assembly.GetManifestResourceStream(resource)!; await stream.CopyToAsync(ctx.Response.Body, ctx.RequestAborted);
-});
-app.Lifetime.ApplicationStarted.Register(() => {
-    Console.WriteLine("DISPATCH_READY=" + address);
-    Console.WriteLine("Private browser launch link: " + launchFile);
-    if (!noBrowser) try { Process.Start(new ProcessStartInfo(launchUrl) { UseShellExecute = true }); } catch { app.Logger.LogWarning("Open the private owner-launch.txt link manually to pair the browser."); }
-});
-await app.RunAsync();
+        else if (!noBrowser)
+        {
+            // Opening the URL directly can expose the fragment in shell or browser arguments.
+            // Give the OS only a local filename. The private directory also holds owner-launch.txt.
+            try
+            {
+                var escaped = System.Net.WebUtility.HtmlEncode(launchUrl);
+                File.WriteAllText(browserFile, $"""
+                    <!doctype html><meta name="referrer" content="no-referrer">
+                    <meta http-equiv="refresh" content="0;url={escaped}">
+                    <title>Opening Dispatch</title>
+                    """);
+                if (!OperatingSystem.IsWindows())
+                    File.SetUnixFileMode(browserFile, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+                Process.Start(new ProcessStartInfo(browserFile) { UseShellExecute = true });
+            }
+            catch { app.Logger.LogWarning("Open the private owner-launch.txt link manually to pair the browser."); }
+        }
+#endif
+    });
+    await app.RunAsync();
+}

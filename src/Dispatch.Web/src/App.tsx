@@ -1,591 +1,495 @@
+import { returningPage } from "./Providers";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { CSSProperties } from "react";
 import {
-  ArrowUpRight,
-  BarChart3,
-  Box,
-  Plug,
-  Check,
-  ChevronDown,
-  CircleAlert,
-  Inbox,
-  LoaderCircle,
-  Mail,
-  Megaphone,
-  Menu,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Plus,
+  Activity as ActivityIcon,
+  AudioLines,
+  Feather,
+  PanelLeft,
+  Inbox as InboxIcon,
   RefreshCw,
+  Search,
   Settings2,
   Users,
   X,
+  Pause,
+  Play,
+  ArrowUpRight,
+  Mail,
+  User,
 } from "lucide-react";
-import { Badge, Button } from "@unasserted/ui";
-import { action, api, ApiError, pairBrowser } from "./api";
-import { AppContext } from "./context";
-import { Dialogs } from "./Dialogs";
-import { ProductsView, AnalyticsView } from "./Outreach";
-import { ContactsView } from "./People";
-import { CampaignsView } from "./Campaigns";
-import { InboxView } from "./Inbox";
-import { GlobalSettings } from "./GlobalSettings";
-import { WorkspacesDialog } from "./Workspaces";
-import { WorkspaceFolders } from "./WorkspaceFolders";
-import { ResizeHandle, useWorkspaceLayout } from "./WorkspaceLayout";
-import type {
-  DialogState,
-  Page,
-  Settings,
-  Workspace,
-  WorkspaceHeader,
-} from "./types";
+import { api, ApiError, action, pairBrowser } from "./api";
+import { desktopMounted } from "./desktop";
+import {
+  Context,
+  useClient,
+  useRows,
+  date,
+  Empty,
+  Pager,
+  FieldSearch,
+  type Page,
+  type Route,
+  type Status,
+  type Preview,
+  type Contact,
+} from "./shared";
+import { Modal } from "./Modal";
+import { Inbox, Focused } from "./Inbox";
+import { Contacts } from "./Contacts";
+import { Settings } from "./Settings";
+import { Overview, Scheduled, Folders, Tasks } from "./Workspace";
+import { LayoutDashboard, CalendarClock, Folder, ListChecks } from "lucide-react";
+import { Agent } from "./Agent";
+import { TaskLink } from "./Tasks";
 
-const navigation = [
-  { name: "Inbox", icon: Inbox },
-  { name: "Contacts", icon: Users },
-  { name: "Campaigns", icon: Megaphone },
-  { name: "Products", icon: Box },
-  { name: "Analytics", icon: BarChart3 },
-] as const;
-const descriptions: Record<string, string> = {
-  Inbox: "Conversations and proposed replies, with the relationship in view.",
-  Contacts: "Research contacts, review evidence, and select your audience.",
-  Products: "Manage facts and assets your team can use across campaigns.",
-  Analytics: "Track replies, verified coverage and attributed wishlists.",
-  Campaigns: "Prepare your outreach, review the work, and choose when to send.",
+const pages = {
+  Overview: LayoutDashboard,
+  Tasks: ListChecks,
+  Scheduled: CalendarClock,
+  Folders: Folder,
+  Inbox: InboxIcon,
+  Contacts: Users,
+  Agent: AudioLines,
+  Activity: ActivityIcon,
+  Settings: Settings2,
 };
-function DispatchMark() {
+const views = { Overview, Scheduled, Folders, Tasks, Inbox, Contacts, Agent, Activity, Settings };
+const sections = Object.keys(pages) as Page[];
+
+function QuickFind({ close }: { close: () => void }) {
+  const { go } = useClient();
+  const [query, setQuery] = useState("");
+  const threads = useRows<Preview>("search_threads", { query }, !!query);
+  const contacts = useRows<Contact>("search_contacts", { query }, !!query);
+  function navigate(route: Route) {
+    close();
+    go(route);
+  }
   return (
-    <span className="atlas-mark" aria-hidden="true">
-      <Mail size={25} strokeWidth={1.6} />
-    </span>
+    <Modal title="Search Dispatch" onClose={close}>
+      <div className="stack">
+        <input
+          type="search"
+          aria-label="Search mail and contacts"
+          data-autofocus
+          maxLength={200}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Search mail and contacts"
+        />
+        <div className="results">
+          {sections
+            .filter((page) => page.toLowerCase().includes(query.toLowerCase()))
+            .map((page) => {
+              const Icon = pages[page];
+              return (
+                <button key={page} onClick={() => navigate({ page })}>
+                  <Icon />
+                  {page}
+                </button>
+              );
+            })}
+          {threads?.slice(0, 6).map((row) => (
+            <button
+              key={row.thread}
+              onClick={() => navigate({ page: "Inbox", thread: row.thread })}
+            >
+              <Mail />
+              <span>{row.subject}</span>
+            </button>
+          ))}
+          {contacts?.slice(0, 6).map((c) => (
+            <button
+              key={c.email}
+              onClick={() => navigate({ page: "Contacts", query: c.email })}
+            >
+              <User />
+              <span>
+                {c.name} {c.email}
+              </span>
+            </button>
+          ))}
+          {query && (
+            <button onClick={() => navigate({ page: "Inbox", query })}>
+              <Search />
+              View all matching threads
+            </button>
+          )}
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+type Event = {
+  actor: string;
+  action: string;
+  at: number;
+  detail: string;
+  thread?: string;
+  task?: string;
+};
+function Activity() {
+  const { go } = useClient();
+  const [query, setQuery] = useState("");
+  const [offset, setOffset] = useState(0);
+  const rows = useRows<Event>("get_activity", { query, offset });
+  return (
+    <div className="scroll">
+      <div className="content">
+        <FieldSearch
+          label="Filter activity"
+          value={query}
+          change={(q) => {
+            setQuery(q);
+            setOffset(0);
+          }}
+        />
+        {!rows?.length && (
+          <Empty
+            title={
+              !rows
+                ? "Loading…"
+                : query
+                  ? "No matching events"
+                  : "No activity yet"
+            }
+          >
+            <p>Mailbox actions and delivery outcomes appear here.</p>
+          </Empty>
+        )}
+        {rows?.map((row, i) => (
+          <article key={i} className="event">
+            <div className="line">
+              <b>
+                {row.action.charAt(0).toUpperCase() +
+                  row.action.slice(1).replaceAll("_", " ")}
+              </b>
+              <small>{row.actor}</small>
+              <time>{date(row.at)}</time>
+            </div>
+            <div className="line">
+              <span>{row.detail}</span>
+              {row.task && <TaskLink id={row.task} />}
+              {row.thread && (
+                <button
+                  className="quiet"
+                  onClick={() => go({ page: "Inbox", thread: row.thread })}
+                >
+                  Open thread <ArrowUpRight />
+                </button>
+              )}
+            </div>
+          </article>
+        ))}
+        <Pager offset={offset} count={rows?.length} setOffset={setOffset} />
+      </div>
+    </div>
   );
 }
 
 export default function App() {
-  const [workspaces, setWorkspaces] = useState<WorkspaceHeader[]>([]);
-  const [workspace, setWorkspace] = useState<Workspace | null>(null);
-  const [settings, setSettings] = useState<Settings | null>(null);
-  const [workspaceId, setWorkspaceId] = useState("");
-  const selected = useRef("");
-  const [page, setPage] = useState<Page>("Inbox");
-  const [dialog, setDialog] = useState<DialogState | null>(null);
+  const [focus, setFocus] = useState(["/focus/review","/overview"].includes(location.pathname));
+  const [status, setStatus] = useState<Status>();
+  const [route, setRoute] = useState<Route>({ page: "Inbox" });
+  const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
-  const activeOperations = useRef(0);
-  const [booting, setBooting] = useState(true);
-  const [bootError, setBootError] = useState("");
-  const [needsPairing, setNeedsPairing] = useState(false);
-  const [mobileNav, setMobileNav] = useState(false);
-  const [manageWorkspaces, setManageWorkspaces] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
-  const layout = useWorkspaceLayout();
-  const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(
-    null,
+  const [collapsed, setCollapsed] = useState(
+    localStorage.getItem("rail") === "compact",
   );
-  const [campaignFilter, setCampaignFilter] = useState("");
-  const refresh = useCallback(async () => {
-    const id = selected.current;
-    const [headers, config, state] = await Promise.all([
-      api<WorkspaceHeader[]>("/api/workspaces"),
-      api<Settings>("/api/settings"),
-      id ? action<Workspace>(id, "snapshot") : Promise.resolve(null),
-    ]);
-    if (selected.current !== id) return;
-    setWorkspaces(headers);
-    setSettings(config);
-    if (state)
-      setWorkspace((previous) =>
-        !previous ||
-        previous.id !== state.id ||
-        state.revision >= previous.revision
-          ? state
-          : previous,
-      );
+  const [find, setFind] = useState(false);
+  const [notice, setNotice] = useState<{ text: string; error?: boolean }>();
+  const inflight = useRef(false);
+  const serial = useRef(0);
+  const report = useCallback((error: unknown) => {
+    if (
+      location.protocol === "https:" &&
+      error instanceof ApiError &&
+      error.status === 401
+    )
+      setStatus(undefined);
+    setNotice({
+      text: error instanceof Error ? error.message : String(error),
+      error: true,
+    });
   }, []);
-  const selectWorkspace = useCallback((id: string) => {
-    selected.current = id;
-    setWorkspaceId(id);
-    setWorkspace(null);
-    setDialog(null);
-    setCampaignFilter("");
-    setSelectedFolderId(null);
-    setSettingsOpen(false);
-    setMobileNav(false);
-    try {
-      localStorage.setItem("dispatch.workspace", id);
-    } catch {
-      /* Use current session. */
+  const notify = (text: string) => setNotice({ text });
+  function go(next: Route) {
+    setNotice(undefined);
+    if (focus) {
+      setFocus(false);
+      history.replaceState(null, "", "/");
     }
-  }, []);
-  async function initialize() {
-    setBooting(true);
-    setBootError("");
-    try {
-      await pairBrowser();
-      const [headers, config] = await Promise.all([
-        api<WorkspaceHeader[]>("/api/workspaces"),
-        api<Settings>("/api/settings"),
-      ]);
-      let saved = "";
-      try {
-        saved = localStorage.getItem("dispatch.workspace") || "";
-      } catch {
-        /* Use first workspace. */
-      }
-      const id = headers.find((w) => w.id === saved)?.id || headers[0]?.id;
-      if (!id)
-        throw new Error(
-          "No workspace is available. Restart DISPATCH to initialize one.",
-        );
-      setWorkspaces(headers);
-      setSettings(config);
-      selected.current = id;
-      setWorkspaceId(id);
-      setWorkspace(await action<Workspace>(id, "snapshot"));
-      setNeedsPairing(false);
-    } catch (error) {
-      setBootError(
-        error instanceof Error
-          ? error.message
-          : "Could not connect to DISPATCH.",
-      );
-      setNeedsPairing(error instanceof ApiError && error.status === 401);
-    } finally {
-      setBooting(false);
-    }
+    setRoute(next);
   }
-  useEffect(() => {
-    void initialize();
+  const refresh = useCallback(async () => {
+    const current = ++serial.current;
+    const next = await action<Status>(undefined, "get_status");
+    if (current === serial.current) {
+      setStatus(next);
+      setRevision((v) => v + 1);
+    }
   }, []);
   useEffect(() => {
-    if (!workspaceId) return;
-    void refresh().catch((error) =>
-      setNotice({
-        text:
-          error instanceof Error
-            ? error.message
-            : "Could not refresh the workspace.",
-        error: true,
-      }),
-    );
-  }, [workspaceId, refresh]);
-  useEffect(() => {
-    if (!workspaceId) return;
-    let inFlight = false;
-    const timer = window.setInterval(() => {
-      if (document.visibilityState !== "visible" || inFlight) return;
-      inFlight = true;
-      void refresh()
-        .catch((error) =>
-          setNotice({
-            text:
-              error instanceof Error
-                ? error.message
-                : "Connection interrupted. Check that DISPATCH is running.",
-            error: true,
-          }),
-        )
-        .finally(() => {
-          inFlight = false;
-        });
-    }, 5000);
-    return () => clearInterval(timer);
-  }, [workspaceId, refresh]);
+    pairBrowser().then(refresh).catch(report);
+    const timer = setInterval(() => {
+      if (!document.hidden && !inflight.current) refresh().catch(report);
+    }, 20000);
+    function keys(e: KeyboardEvent) {
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        e.key.toLowerCase() === "k" &&
+        !document.querySelector("[role=dialog]")
+      ) {
+        e.preventDefault();
+        setFind(true);
+      }
+    }
+    window.addEventListener("keydown", keys);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("keydown", keys);
+    };
+  }, [refresh, report]);
   useEffect(() => {
     if (!notice || notice.error) return;
-    const timer = window.setTimeout(() => setNotice(null), 6500);
+    const timer = setTimeout(() => setNotice(undefined), 4500);
     return () => clearTimeout(timer);
   }, [notice]);
+  const id = status?.mailboxId;
+  const created = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (id) void desktopMounted()?.catch(report);
+  }, [id, report]);
+  useEffect(() => {
+    if (!id) return;
+    setRoute(created.current === id ? { page: "Settings", setupMailbox: id } : { page: returningPage() });
+    created.current = undefined;
+    setFind(false);
+  }, [id]);
   async function run<T>(
-    task: () => Promise<T>,
-    success?: string,
+    op: string,
+    input: object = {},
+    message?: string,
   ): Promise<T | undefined> {
-    activeOperations.current++;
+    if (!id || inflight.current) return;
+    inflight.current = true;
     setBusy(true);
-    const activeWorkspace = selected.current;
+    setNotice(undefined);
     try {
-      const result = await task();
-      if (success && selected.current === activeWorkspace)
-        setNotice({ text: success, error: false });
+      const result = await action<T>(id, op, input);
+      if (op === "create_mailbox") created.current = (result as { mailboxId: string }).mailboxId;
+      if (message) notify(message);
+      await refresh().catch(report);
       return result;
     } catch (error) {
-      if (selected.current === activeWorkspace)
-        setNotice({
-          text:
-            error instanceof Error ? error.message : "The operation failed.",
-          error: true,
-        });
-      return undefined;
+      report(error);
+      return;
     } finally {
-      activeOperations.current--;
-      setBusy(activeOperations.current > 0);
+      inflight.current = false;
+      setBusy(false);
     }
   }
-  const mutate = <T,>(
-    operation: string,
-    input: unknown = {},
-    success?: string,
-  ) =>
-    run(async () => {
-      const activeWorkspace = selected.current;
-      const result = await action<T>(activeWorkspace, operation, input);
-      await refresh();
-      return activeWorkspace === selected.current ? result : undefined;
-    }, success);
-  const go = (next: Page) => {
-    if (next === "Settings") {
-      setSettingsOpen(true);
-      setMobileNav(false);
-      return;
-    }
-    setSettingsOpen(false);
-    setPage(next === "Approvals" || next === "Outbox" ? "Campaigns" : next);
-    setMobileNav(false);
-  };
-  const reviewCampaign = (id: string) => {
-    setCampaignFilter(id);
-    setSelectedFolderId(null);
-    go("Campaigns");
-  };
-  const selectFolder = (id: string | null) => {
-    setCampaignFilter("");
-    setSelectedFolderId(id);
-    go("Campaigns");
-  };
-  if (booting || (!bootError && (!workspace || !settings)))
+  if (!status)
     return (
-      <div className="boot-screen">
-        <DispatchMark />
-        <h1>Dispatch</h1>
-        <LoaderCircle size={22} className="spin" />
-        <p>Opening your workspace…</p>
-      </div>
-    );
-  if (bootError || !workspace || !settings)
-    return (
-      <div className="boot-screen">
-        <DispatchMark />
-        <h1>
-          {needsPairing
-            ? "Open your private launch link"
-            : "Connect to DISPATCH"}
-        </h1>
-        <p>{bootError}</p>
-        <div className="inline-note">
-          Start DISPATCH and use the browser it opens. If a browser does not
-          open, use the private link in <code>owner-launch.txt</code> in your
-          DISPATCH data folder.
-        </div>
-        <Button onClick={() => void initialize()}>
-          <RefreshCw />
-          Try again
-        </Button>
-      </div>
-    );
-  const reviewCount = workspace.drafts.filter(
-    (draft) => draft.state === "Draft",
-  ).length;
-  const capture = settings.mail.mode.startsWith("Capture");
-  return (
-    <AppContext.Provider
-      value={{
-        workspace,
-        settings,
-        workspaces,
-        busy,
-        run,
-        mutate,
-        refresh,
-        selectWorkspace,
-        selectedCampaignId: campaignFilter,
-        selectCampaign: reviewCampaign,
-        selectedFolderId,
-        selectFolder,
-        navigate: go,
-      }}
-    >
-      <div
-        className={`app-shell flexible-layout chat-first-layout simplified-experience dispatch-shell ${layout.sidebarCollapsed ? "sidebar-collapsed" : ""} ${layout.resizing ? "resizing-chat" : ""}`}
-        style={
-          { "--sidebar-width": `${layout.sidebarWidth}px` } as CSSProperties
-        }
-      >
-        {mobileNav && (
-          <button
-            className="sidebar-scrim"
-            aria-label="Close navigation"
-            onClick={() => setMobileNav(false)}
-          />
-        )}
-        <aside
-          id="workspace-navigation"
-          className={`sidebar ${mobileNav ? "mobile-open" : ""}`}
-          aria-label="Workspace navigation"
-        >
-          <a
-            className="brand"
-            href="#"
-            onClick={(event) => {
-              event.preventDefault();
-              go("Inbox");
+      <div className="start">
+        <img src="/favicon.svg" alt="Dispatch" />
+        <h1>{notice?.text || "Opening Dispatch…"}</h1>
+        {notice && location.protocol === "https:" ? (
+          <form
+            className="stack"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const token = new FormData(e.currentTarget).get("key");
+              e.currentTarget.reset();
+              try {
+                await api("/session", "POST", { token });
+                await refresh();
+              } catch (error) {
+                report(error);
+              }
             }}
           >
-            <DispatchMark />
-            <span>DISPATCH</span>
-          </a>
-          <button
-            className="workspace-switch"
-            aria-label="Switch workspace"
-            onClick={() => setManageWorkspaces(true)}
-          >
-            <div className="workspace-initial">
-              {workspace.name.slice(0, 1).toUpperCase()}
-            </div>
-            <div>
-              <strong>{workspace.name}</strong>
-              <span>Outreach workspace</span>
-            </div>
-            <ChevronDown size={15} />
-          </button>
-          <button
-            className="new-topic-button"
-            disabled={!workspace.contacts.length}
-            onClick={() => setDialog({ kind: "draft" })}
-          >
-            <Plus size={17} />
-            <span>New message</span>
-          </button>
-          <WorkspaceFolders
-            key={workspace.id}
-            newCampaign={() => setDialog({ kind: "campaign" })}
-          />
-          <div className="sidebar-bottom">
-            {!settings.grants.some(
-              (g) => g.workspaceId === workspace.id && !g.revoked,
-            ) && (
-              <button
-                className="sidebar-utility"
-                onClick={() => {
-                  setMobileNav(false);
-                  setDialog({ kind: "grant" });
-                }}
-              >
-                <Plug size={17} />
-                <span>Connect an agent</span>
-              </button>
-            )}
-            <button className="sidebar-utility" onClick={() => go("Inbox")}>
-              <Inbox size={17} />
-              <span>Inbox</span>
-              {reviewCount > 0 && (
-                <span className="count-pill" title="Drafts awaiting review">
-                  {reviewCount}
-                </span>
-              )}
-            </button>
-            <button
-              className={`sidebar-utility ${settingsOpen ? "active" : ""}`}
-              onClick={() => go("Settings")}
-            >
-              <Settings2 size={17} />
-              <span>Settings</span>
-            </button>
-            <div className="sidebar-footer">
-              <span>
-                <span
-                  className={`provider-dot ${settings.app.aiProvider === "Demo" ? "demo" : ""}`}
-                />
-                {settings.app.aiProvider === "Demo"
-                  ? "Demo mode"
-                  : settings.app.aiProvider}
-              </span>
-              <a
-                href="https://github.com/Unasserted-Labs/dispatch"
-                target="_blank"
-                rel="noreferrer"
-                aria-label="DISPATCH on GitHub"
-              >
-                <ArrowUpRight size={15} />
-              </a>
-            </div>
-          </div>
-        </aside>
-        {!layout.sidebarCollapsed && (
-          <ResizeHandle
-            className="sidebar-resize"
-            label="Resize navigation"
-            controls="workspace-navigation"
-            side="left"
-            width={layout.sidebarWidth}
-            minWidth={220}
-            maxWidth={layout.maxSidebarWidth}
-            onResize={layout.resizeSidebar}
-            onReset={layout.resetSidebar}
-            onDragging={layout.setResizing}
-          />
-        )}
-        <div className="workspace-shell">
-          <header className="topbar workspace-chrome">
-            <button
-              className="icon-button desktop-sidebar-toggle"
-              aria-label={
-                layout.sidebarCollapsed
-                  ? "Expand navigation"
-                  : "Collapse navigation"
-              }
-              title={
-                layout.sidebarCollapsed ? "Show navigation" : "Hide navigation"
-              }
-              aria-expanded={!layout.sidebarCollapsed}
-              aria-controls="workspace-navigation"
-              onClick={layout.toggleSidebar}
-            >
-              {layout.sidebarCollapsed ? (
-                <PanelLeftOpen size={19} />
-              ) : (
-                <PanelLeftClose size={19} />
-              )}
-            </button>
-            <button
-              className="icon-button mobile-menu"
-              aria-label="Open navigation"
-              onClick={() => setMobileNav(true)}
-            >
-              <Menu size={19} />
-            </button>
-            <nav className="primary-navigation" aria-label="Workspace view">
-              {navigation.map((item) => (
-                <button
-                  key={item.name}
-                  aria-current={page === item.name ? "page" : undefined}
-                  className={page === item.name ? "active" : ""}
-                  onClick={() => go(item.name)}
-                >
-                  <item.icon size={16} />
-                  {item.name}
-                </button>
-              ))}
-            </nav>
-            <div className="topbar-actions">
-              <Badge tone={capture ? "neutral" : "warning"}>
-                {capture ? "Local capture" : "Live email"}
-              </Badge>
-              <button
-                className="icon-button"
-                disabled={busy}
-                aria-label="Refresh workspace"
-                title="Refresh workspace"
-                onClick={() => void run(refresh)}
-              >
-                <RefreshCw size={17} className={busy ? "spin" : ""} />
-              </button>
-            </div>
-          </header>
-          <div className="workspace-body">
-            <main className="main-panel">
-              <header className="topic-header compact-topic-header">
-                <div className="topic-heading-toolbar">
-                  <div className="topic-title-row">
-                    <h1>{page}</h1>
-                  </div>
-                  <div className="topic-actions">
-                    {page === "Contacts" && (
-                      <Button
-                        variant="primary"
-                        onClick={() => setDialog({ kind: "contact" })}
-                      >
-                        <Plus />
-                        Add contact
-                      </Button>
-                    )}
-                    {page === "Campaigns" && (
-                      <Button
-                        variant="primary"
-                        onClick={() => setDialog({ kind: "campaign" })}
-                      >
-                        <Plus />
-                        New campaign
-                      </Button>
-                    )}
-                    {page === "Inbox" && capture && (
-                      <Button onClick={() => setDialog({ kind: "simulate" })}>
-                        Test incoming
-                      </Button>
-                    )}
-                  </div>
-                </div>
-                <p className="topic-description">{descriptions[page]}</p>
-              </header>
-              <div
-                className={`page-body page-${page.toLowerCase()}`}
-                key={workspace.id}
-              >
-                {page === "Inbox" && (
-                  <InboxView open={setDialog} navigate={go} />
-                )}
-                {page === "Products" && <ProductsView />}
-                {page === "Analytics" && <AnalyticsView />}
-                {page === "Contacts" && <ContactsView open={setDialog} />}
-                {page === "Campaigns" && (
-                  <CampaignsView
-                    open={setDialog}
-                    review={reviewCampaign}
-                    navigate={go}
-                  />
-                )}
-              </div>
-              <footer className="main-statusbar">
-                <span>
-                  <span className="live-dot" />
-                  {capture
-                    ? "Local capture · email is not sent"
-                    : `Sending from ${settings.mail.from}`}
-                </span>
-                <span>
-                  {settings.mail.receiveEnabled
-                    ? "Inbox monitoring enabled"
-                    : "Inbox monitoring off"}
-                </span>
-              </footer>
-            </main>
-          </div>
-        </div>
-        {settingsOpen && (
-          <GlobalSettings
-            key={workspace.id}
-            open={setDialog}
-            onClose={() => setSettingsOpen(false)}
-          />
-        )}
-        {manageWorkspaces && (
-          <WorkspacesDialog onClose={() => setManageWorkspaces(false)} />
-        )}
-        {notice && (
-          <div
-            className={`toast ${notice.error ? "error" : ""}`}
-            role={notice.error ? "alert" : "status"}
-          >
-            {notice.error ? <CircleAlert size={17} /> : <Check size={17} />}
-            <span>{notice.text}</span>
-            <button
-              className="icon-button"
-              aria-label="Dismiss notification"
-              onClick={() => setNotice(null)}
-            >
-              <X size={16} />
-            </button>
-          </div>
-        )}
-        {dialog && (
-          <Dialogs
-            key={`${workspace.id}:${dialog.kind}:${"draft" in dialog ? dialog.draft?.id || "new" : "contact" in dialog ? dialog.contact?.id || "new" : "new"}`}
-            dialog={dialog}
-            onClose={() => setDialog(null)}
-          />
+            <label>
+              Owner key
+              <input
+                type="password"
+                name="key"
+                autoComplete="current-password"
+                required
+              />
+            </label>
+            <button className="primary">Sign in</button>
+          </form>
+        ) : (
+          notice && (
+            <p>
+              Open the private launch link shown by Dispatch to pair this
+              browser.
+            </p>
+          )
         )}
       </div>
-    </AppContext.Provider>
+    );
+  const View = views[route.page];
+  return (
+    <Context.Provider
+      value={{
+        status,
+        route,
+        go,
+        revision,
+        run,
+        busy,
+        report,
+        notify,
+      }}
+      key={id}
+    >
+      {focus && location.pathname === "/overview" ? <Overview compact key={id}/> : focus ? (
+        <Focused expand={(thread) => go({ page: "Inbox", thread })} />
+      ) : (
+        <div className={"shell " + (collapsed ? "compact-rail" : "")}>
+          <aside>
+            <button
+              className="primary compose"
+              title="Compose"
+              aria-label="Compose"
+              onClick={() => go({ page: "Inbox", compose: true })}
+            >
+              <Feather />
+              <span>Compose</span>
+            </button>
+            <nav aria-label="Mailbox">
+              {sections.map((page) => {
+                const Icon = pages[page];
+                return (
+                  <button
+                    key={page}
+                    aria-label={page}
+                    title={page}
+                    aria-current={route.page === page ? "page" : undefined}
+                    onClick={() => go({ page })}
+                  >
+                    <Icon />
+                    <span>
+                      {page}
+                      {page === "Settings" && status.setupRequest ? " •" : ""}
+                    </span>
+                  </button>
+                );
+              })}
+            </nav>
+            <button
+              className="account"
+              onClick={() => go({ page: "Settings" })}
+            >
+              <span className="avatar">{status.email[0]}</span>
+              <span title={status.email}>{status.email}</span>
+            </button>
+          </aside>
+          <main>
+            <header className="bar">
+              <div className="brand">
+                <img src="/favicon.svg" alt="" />
+                Dispatch
+              </div>
+              <button
+                className="icon-button rail-toggle"
+                title="Toggle sidebar"
+                aria-label="Toggle sidebar"
+                aria-expanded={!collapsed}
+                onClick={() => {
+                  setCollapsed(!collapsed);
+                  localStorage.setItem("rail", collapsed ? "full" : "compact");
+                }}
+              >
+                <PanelLeft />
+              </button>
+              {route.page !== "Inbox" && <h1>{route.page}</h1>}
+              <button
+                className="finder"
+                aria-label="Search Dispatch"
+                onClick={() => setFind(true)}
+              >
+                <Search />
+                <span>Search</span>
+                <kbd>
+                  {navigator.platform.includes("Mac") ? "⌘ K" : "Ctrl K"}
+                </kbd>
+              </button>
+              <button
+                className="agent-state quiet"
+                onClick={() => go({ page: "Agent" })}
+              >
+                {status.paused || status.agentPaused
+                  ? "Agent paused"
+                  : status.enabled
+                    ? "Agent running"
+                    : "Agent off"}
+                {status.enabled && (
+                  <span className="text-graphite">
+                    {status.autoSend ? "Automatic replies" : "Draft only"}
+                  </span>
+                )}
+              </button>
+              <span className="mobile-account">{status.email}</span>
+              <span className={"indicator " + (status.live ? "warning" : "")}>
+                {status.live ? "Live delivery" : "Local capture"}
+              </span>
+              <button
+                disabled={busy}
+                className="quiet"
+                onClick={() => run("set_pause", { paused: !status.paused })}
+                title={
+                  status.paused ? "Resume submissions" : "Pause submissions"
+                }
+              >
+                {status.paused ? (
+                  <>
+                    <Play />
+                    Paused
+                  </>
+                ) : (
+                  <>
+                    <Pause />
+                    Pause
+                  </>
+                )}
+              </button>
+              <button
+                disabled={busy}
+                className="icon-button"
+                aria-label="Refresh mailbox"
+                title="Refresh mailbox"
+                onClick={() => {
+                  setNotice(undefined);
+                  refresh().catch(report);
+                }}
+              >
+                <RefreshCw className={busy ? "spin" : ""} />
+              </button>
+            </header>
+            <View key={JSON.stringify(route)} />
+          </main>
+        </div>
+      )}
+      {find && <QuickFind close={() => setFind(false)} />}
+      {notice && (
+        <div
+          className={"notice " + (notice.error ? "warn" : "")}
+          role={notice.error ? "alert" : "status"}
+        >
+          {notice.text}
+          <button
+            aria-label="Dismiss"
+            className="icon-button"
+            onClick={() => setNotice(undefined)}
+          >
+            <X />
+          </button>
+        </div>
+      )}
+    </Context.Provider>
   );
 }

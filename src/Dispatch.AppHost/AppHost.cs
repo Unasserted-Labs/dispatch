@@ -15,7 +15,7 @@ var api = builder.AddDotnetProject("dispatch-api", "../Dispatch.Api/Dispatch.Api
     .WithHttpHealthCheck("/health");
 
 // Forward explicit AppHost overrides (e.g. an isolated, capture-only development instance).
-foreach (var key in new[] { "Dispatch:DataDirectory", "Dispatch:NoBrowser", "Mail:LiveSendingEnabled", "Mail:ReceiveEnabled", "Mail:From" })
+foreach (var key in new[] { "Dispatch:DataDirectory", "Dispatch:NoBrowser" })
 {
     if (builder.Configuration[key] is { } value)
         api.WithEnvironment(key.Replace(":", "__"), value);

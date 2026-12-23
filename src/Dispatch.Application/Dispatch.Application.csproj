@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <PackageReference Include="PdfPig" Version="0.1.11" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <Using Include="Microsoft.AspNetCore.Http" />
+    <Using Include="Microsoft.Extensions.Hosting" />
+    <Using Include="Microsoft.Extensions.DependencyInjection" />
+    <Using Include="Microsoft.Extensions.Logging" />
+    <ProjectReference Include="../Dispatch.Infrastructure/Dispatch.Infrastructure.csproj" />
+    <ProjectReference Include="../Dispatch.Agents/Dispatch.Agents.csproj" />
+  </ItemGroup>
+</Project>

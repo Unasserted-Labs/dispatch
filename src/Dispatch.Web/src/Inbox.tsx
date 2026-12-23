@@ -1,499 +1,593 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import {
-  FileText,
-  GitBranch,
-  Inbox,
-  Mail,
-  Plus,
+  ArrowLeft,
+  Maximize2,
+  X,
   Search,
-  ShieldCheck,
-  Sparkles,
+  SlidersHorizontal,
+  Inbox as Tray,
+  PenLine,
+  Send,
+  Trash2,
+  UserRoundPlus,
+  Reply,
+  User,
+  MailOpen,
+  RefreshCw,
 } from "lucide-react";
-import { Badge, Button, EmptyState } from "@unasserted/ui";
-import { useApp } from "./context";
-import { ResizablePanels } from "./WorkspaceLayout";
-import { ContactEvidence, latestProposal } from "./ContactReview";
-import { DraftReviewEditor } from "./DraftReview";
-import type { Conversation, OpenDialog, Page } from "./types";
-import { eligible, formatDate } from "./types";
-import "./workflow.css";
+import {
+  useClient,
+  useRows,
+  Empty,
+  Pager,
+  FieldSearch,
+  date,
+  type Message,
+  type Preview,
+  type Contact,
+} from "./shared";
+import { Modal } from "./Modal";
+import { ThreadTasks } from "./Tasks";
+import { ContactForm } from "./Contacts";
+import { windowCommand } from "./desktop";
 
-export function InboxView({
+type Compose = {
+  mode: "new" | "reply" | "edit" | "simulate";
+  message?: Message;
+};
+const peer = (message: Message | Preview) =>
+  ["inbox","filed"].includes(message.direction) ? message.sender : message.recipient;
+function Composer({
+  mode,
+  message,
+  close,
   open,
-  navigate,
-  campaignId,
-}: {
-  open: OpenDialog;
-  navigate: (page: Page) => void;
-  campaignId?: string;
-}) {
-  const { workspace, settings, mutate, busy } = useApp();
-  const [selectedContact, setSelectedContact] = useState("");
-  const [threadId, setThreadId] = useState("");
-  const [query, setQuery] = useState("");
-  const [category, setCategory] = useState("Correspondence");
-  const allowedThreads = workspace.threads.filter(
-    (t) => !campaignId || t.campaignId === campaignId,
-  );
-  const contacts = workspace.contacts.filter(
-    (c) =>
-      (category !== "Needs decision" || allowedThreads.some((t) => t.contactId === c.id && workspace.messages.some((m) => m.threadId === t.id && m.needsDecision))) &&
-      (!campaignId || allowedThreads.some((t) => t.contactId === c.id)) &&
-      `${c.name} ${c.email} ${c.tags.join(" ")}`
-        .toLowerCase()
-        .includes(query.toLowerCase()),
-  );
-  const contact = contacts.find((c) => c.id === selectedContact) || contacts[0];
-  const threads = allowedThreads
-    .filter((t) => t.contactId === contact?.id)
-    .slice()
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-  const selectedThread = threads.find((t) => t.id === threadId);
-  const messages = workspace.messages
-    .filter(
-      (m) =>
-        threads.some((t) => t.id === m.threadId) &&
-        (!selectedThread || m.threadId === selectedThread.id),
-    )
-    .slice()
-    .sort((a, b) => a.at.localeCompare(b.at));
-  const drafts = workspace.drafts.filter(
-    (d) =>
-      d.contactId === contact?.id &&
-      (!campaignId || d.campaignId === campaignId) &&
-      (!selectedThread || d.threadId === selectedThread.id) &&
-      ["Draft", "Approved", "Queued"].includes(d.state),
-  );
-  const jobs = workspace.replyJobs.filter(
-    (j) =>
-      threads.some((t) => t.id === j.threadId) &&
-      (!selectedThread || j.threadId === selectedThread.id),
-  );
-  function selectContact(id: string) {
-    setSelectedContact(id);
-    setThreadId("");
+}: { close: () => void; open: (thread: string) => void } & Compose) {
+  const { status, run, busy } = useClient();
+  const simulation = mode === "simulate";
+  const [changed, setChanged] = useState(false);
+  function dismiss() {
+    if (!busy && (!changed || confirm("Discard unsaved message changes?")))
+      close();
   }
-  const depth = (thread: Conversation) => {
-    let n = 0;
-    let p = thread.parentThreadId;
-    while (p && n < 5) {
-      n++;
-      p = workspace.threads.find((t) => t.id === p)?.parentThreadId || null;
-    }
-    return n;
-  };
-  const left = (
-    <aside className="relationship-list">
-      <div className="search-field">
-        <Search size={15} />
-        <input
-          aria-label="Search correspondence"
-          placeholder="Find a contact…"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-      </div>
-      {contacts.map((c) => {
-        const ownThreads = allowedThreads
-          .filter((t) => t.contactId === c.id)
-          .slice()
-          .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-        const count = workspace.drafts.filter(
-          (d) =>
-            d.contactId === c.id &&
-            (!campaignId || d.campaignId === campaignId) &&
-            d.state === "Draft",
-        ).length;
-        return (
-          <section className="relationship-tree" key={c.id}>
-            <button
-              className={`relationship-root ${contact?.id === c.id && !selectedThread ? "active" : ""}`}
-              onClick={() => selectContact(c.id)}
-            >
-              <span className="avatar tiny">
-                {c.name.slice(0, 2).toUpperCase()}
-              </span>
-              <span>
-                <strong>{c.name}</strong>
-                <small>
-                  {ownThreads.length} conversations
-                  {count ? ` · ${count} drafts for review` : ""}
-                </small>
-              </span>
-            </button>
-            {contact?.id === c.id && (
-              <div className="relationship-threads">
-                {ownThreads.map((t) => (
-                  <button
-                    key={t.id}
-                    className={selectedThread?.id === t.id ? "active" : ""}
-                    style={{ paddingLeft: `${16 + depth(t) * 12}px` }}
-                    onClick={() => {
-                      setSelectedContact(c.id);
-                      setThreadId(t.id);
-                    }}
-                  >
-                    {t.parentThreadId ? (
-                      <GitBranch size={13} />
-                    ) : (
-                      <Mail size={13} />
-                    )}
-                    <span>
-                      <strong>{t.subject}</strong>
-                      <small>
-                        {workspace.campaigns.find(
-                          (campaign) => campaign.id === t.campaignId,
-                        )?.name || "Direct correspondence"}
-                      </small>
-                    </span>
-                  </button>
-                ))}
-                {!ownThreads.length && (
-                  <p className="field-hint">No conversations yet.</p>
-                )}
-              </div>
-            )}
-          </section>
-        );
-      })}
-      {!contacts.length && (
-        <p className="inline-empty">No matching contacts.</p>
-      )}
-    </aside>
-  );
-  const right = contact ? (
-    <section className="relationship-thread-panel">
-      <header>
-        <div>
-          <span className="eyebrow">
-            {selectedThread ? "CONVERSATION" : "CONTACT ROOT"}
-          </span>
-          <h2>{selectedThread?.subject || contact.name}</h2>
-          <p>
-            {contact.name} · {contact.email}
-          </p>
-          <div className="tag-list">
-            <Badge>{contact.language}</Badge>
-            {selectedThread?.campaignId && (
-              <Badge>
-                {workspace.campaigns.find(
-                  (c) => c.id === selectedThread.campaignId,
-                )?.name || "Campaign"}
-              </Badge>
-            )}
-          </div>
-        </div>
-        <div className="row-actions">
-          {selectedThread && (
-            <Button className="small" onClick={() => setThreadId("")}>
-              All correspondence
-            </Button>
-          )}
-          <Button
-            className="small"
-            onClick={() =>
-              open({ kind: "reviewContacts", contactIds: [contact.id] })
-            }
-          >
-            <ShieldCheck size={14} />
-            Review contact
-          </Button>
-        </div>
-      </header>
-      <details className="relationship-context">
-        <summary>Contact evidence & relationship context</summary>
-        <ContactEvidence
-          contact={contact}
-          proposal={latestProposal(
-            contact,
-            workspace.contactReviewProposals || [],
-          )}
-        />
-      </details>
-      {selectedThread?.campaignId &&
-        workspace.campaigns.find((c) => c.id === selectedThread.campaignId)
-          ?.instructions && (
-          <details className="relationship-context">
-            <summary>Campaign brief</summary>
-            <p className="preserve-lines">
-              {
-                workspace.campaigns.find(
-                  (c) => c.id === selectedThread.campaignId,
-                )?.instructions
-              }
-            </p>
-          </details>
-        )}
-      <div
-        className="contact-correspondence-timeline"
-        aria-label="Correspondence history"
-      >
-        {messages.map((m) => {
-          const t = threads.find((t) => t.id === m.threadId)!;
-          return (
-            <article
-              className={`message ${m.direction.toLowerCase()}`}
-              key={m.id}
-            >
-              <header>
-                <strong>
-                  {m.direction === "Inbound" ? contact.name : "You"}
-                </strong>
-                <time>{formatDate(m.at)}</time>
-                {m.simulated && <Badge>Simulation / capture</Badge>}
-                {m.automatic && <Badge>Automatic</Badge>}
-              </header>
-              {!selectedThread && (
-                <button
-                  className="text-button message-thread-link"
-                  onClick={() => setThreadId(t.id)}
-                >
-                  {t.subject}
-                  <span>
-                    {workspace.campaigns.find((c) => c.id === t.campaignId)
-                      ?.name || "Direct correspondence"}
-                  </span>
-                </button>
-              )}
-              {m.intent && <Badge>{m.intent}</Badge>}
-              {m.needsDecision && <Button disabled={busy} onClick={() => void mutate("resolve_decision", {id:m.id,version:m.version}, "Marked reviewed.")}>Mark reviewed</Button>}
-              <div className="message-body">{m.body}</div>
-            </article>
+  const title = {
+    new: "New message",
+    reply: "Reply",
+    edit: "Edit draft",
+    simulate: "Simulate incoming mail",
+  }[mode];
+  return (
+    <Modal title={title} onClose={dismiss}>
+      <form
+        className="stack"
+        onChange={() => setChanged(true)}
+        onSubmit={async (e) => {
+          e.preventDefault();
+          const data = Object.fromEntries(new FormData(e.currentTarget));
+          const input =
+            mode === "edit"
+              ? { id: message?.id, body: data.body }
+              : mode === "reply"
+                ? { thread: message?.thread, to: data.to, body: data.body }
+                : data;
+          const result = await run<{ thread: string }>(
+            simulation ? "capture_inbound" : "save_draft",
+            input,
+            simulation ? "Captured locally" : "Draft saved",
           );
-        })}
-        {!messages.length && (
-          <div className="conversation-empty">
-            <Inbox size={25} />
-            <p>
-              {selectedThread
-                ? "This conversation is prepared. Messages appear after receipt or delivery."
-                : "No messages sent or received yet. Drafts and separate conversations remain attached to this contact."}
-            </p>
+          if (result) {
+            open(result.thread);
+            close();
+          }
+        }}
+      >
+        <p>
+          {simulation
+            ? "Add a fictional message to this mailbox. This may trigger an enabled agent."
+            : "From " + status.email}
+        </p>
+        <label>
+          {simulation ? "From" : "To"}
+          <input
+            type="email"
+            required
+            data-autofocus={!message || undefined}
+            name={simulation ? "from" : "to"}
+            readOnly={!!message}
+            defaultValue={message && peer(message)}
+          />
+        </label>
+        <label>
+          Subject
+          <input
+            name="subject"
+            required={!message}
+            maxLength={500}
+            readOnly={!!message}
+            defaultValue={message?.subject}
+          />
+        </label>
+        <label>
+          Message
+          <textarea
+            name="body"
+            required
+            rows={9}
+            maxLength={30000}
+            data-autofocus={!!message || undefined}
+            defaultValue={mode === "edit" ? message?.body : ""}
+          />
+        </label>
+        <button className="primary" disabled={busy}>
+          {simulation ? "Add to Inbox" : "Save draft"}
+        </button>
+      </form>
+    </Modal>
+  );
+}
+
+import { MessageActions, WorkList } from "./Workspace";
+function Reader({
+  thread,
+  back,
+  compose,
+}: {
+  thread: string;
+  back: () => void;
+  compose: (draft: Compose) => void;
+}) {
+  const { status, run, busy, notify } = useClient();
+  const [offset, setOffset] = useState(0);
+  const [contact, setContact] = useState(false);
+  const messages = useRows<Message>("get_thread", { thread, offset });
+  const first = messages?.[0];
+  const address = first && peer(first);
+  const contacts = useRows<Contact>(
+    "search_contacts",
+    { query: address },
+    !!address,
+  );
+  const person = contacts?.find((c) => c.email === address);
+  async function submit(m: Message) {
+    if (status.live && !confirm("Send live to " + m.recipient + "?")) return;
+    const result = await run<{ state: string }>("submit_draft", {
+      id: m.id,
+      live: status.live,
+    });
+    if (result) notify(result.state);
+  }
+  return (
+    <section className="reader scroll">
+      <button className="back" onClick={back}>
+        <ArrowLeft />
+        Back to Inbox
+      </button>
+      {!first ? (
+        <Empty title={messages ? "No messages on this page" : "Loading…"} />
+      ) : (
+        <>
+          <div className="line">
+            <h2>{first.subject || "(No subject)"}</h2>
           </div>
-        )}
-      </div>
-      {jobs
-        .filter((j) =>
-          ["Pending", "Running", "Failed", "Paused"].includes(j.state),
-        )
-        .map((job) => (
-          <div className="job-status" key={job.id}>
-            <Sparkles size={15} />
-            <span>
-              {job.state === "Pending"
-                ? "Reply preparation queued"
-                : job.state === "Running"
-                  ? "Preparing a reply for review"
-                  : job.detail || job.state}{" "}
-              · {threads.find((t) => t.id === job.threadId)?.subject}
-            </span>
-          </div>
-        ))}
-      {drafts.length > 0 && (
-        <section className="inline-reply-queue">
-          <div className="section-title">
-            <h3>Drafts for this contact</h3>
-            <span className="count-pill">{drafts.length}</span>
-          </div>
-          {!eligible(contact) && (
-            <div className="inline-note">
-              You can edit these drafts now.{" "}
+          <div className="line tools">
+            {first.state !== "Draft" && offset === 0 && (
               <button
-                className="text-button"
-                onClick={() =>
-                  open({ kind: "reviewContacts", contactIds: [contact.id] })
-                }
+                className="primary"
+                onClick={() => compose({ mode: "reply", message: first })}
               >
-                Review contact
-              </button>{" "}
-              before approving a message.
+                <Reply />
+                Reply
+              </button>
+            )}
+            <button disabled={!contacts} onClick={() => setContact(true)}>
+              {person ? (
+                <>
+                  <User />
+                  {person.name || "Edit contact"}
+                </>
+              ) : (
+                <>
+                  <UserRoundPlus />
+                  Save contact
+                </>
+              )}
+            </button>
+            <ThreadTasks thread={thread} />
+            {person?.blocked && <span className="warning">Blocked</span>}
+          </div>
+          {[...messages]
+            .sort(
+              (a, b) =>
+                Number(a.state === "Draft") - Number(b.state === "Draft"),
+            )
+            .map((m) => (
+              <article className="letter" key={m.id}>
+                <div className="line">
+                  {m.author === "runner" && m.state === "Draft" ? (
+                    <span className="review-mark uppercase tracking-[.18em] text-xs text-graphite">
+                      Suggested reply
+                    </span>
+                  ) : (
+                    <b>
+                      {m.sender === status.email
+                        ? "You"
+                        : person?.name || m.sender}
+                    </b>
+                  )}
+                  <time>{date(m.at)}</time>
+                </div>
+                <div className="line">
+                  <small>To {m.recipient}</small>
+                  <small className="pill">{m.state}</small>
+                </div>
+                <div className="prose">{m.body}</div>
+                <MessageActions message={m}/>
+                {m.state === "Unknown" && (
+                  <p className="warning">
+                    Delivery is uncertain. Check Sent before trying again.
+                  </p>
+                )}
+                {m.state === "Draft" && (
+                  <div className="line">
+                    <button
+                      className="primary"
+                      disabled={busy || status.paused || person?.blocked}
+                      onClick={() => submit(m)}
+                    >
+                      <Send />
+                      {status.live ? "Send live" : "Capture locally"}
+                    </button>
+                    <button
+                      onClick={() => compose({ mode: "edit", message: m })}
+                    >
+                      <PenLine />
+                      Edit
+                    </button>
+                    <button
+                      disabled={busy}
+                      onClick={async () => {
+                        if (
+                          confirm("Discard this draft?") &&
+                          (await run("discard_draft", { id: m.id })) &&
+                          messages.length === 1
+                        )
+                          back();
+                      }}
+                    >
+                      <Trash2 />
+                      Discard
+                    </button>
+                  </div>
+                )}
+              </article>
+            ))}
+          {contact && (
+            <ContactForm
+              contact={person}
+              address={address}
+              close={() => setContact(false)}
+            />
+          )}
+        </>
+      )}
+      <Pager
+        offset={offset}
+        count={messages?.length}
+        setOffset={setOffset}
+        size={10}
+      />
+    </section>
+  );
+}
+
+export function Inbox() {
+  const { route, status, go, run, busy } = useClient();
+  const [query, setQuery] = useState(route.query || "");
+  const [filter, setFilter] = useState("all");
+  const [offset, setOffset] = useState(0);
+  const [selected, select] = useState(route.thread);
+  const [draft, compose] = useState<Compose | undefined>(
+    route.compose ? { mode: "new" } : undefined,
+  );
+  const [searching, setSearching] = useState(!!route.query);
+  const [filtering, setFiltering] = useState(false);
+  const rows = useRows<Preview>("search_threads", { query, filter, offset });
+  function reset() {
+    setOffset(0);
+    select(undefined);
+  }
+  const current = selected || rows?.[0]?.thread;
+  const capture = status.reader === "none" && !status.live;
+  return (
+    <div className={"inbox " + (selected ? "reading" : "")}>
+      <div className="list">
+        <div className="list-top stack">
+          <div className="flex items-center gap-2">
+            <h1 className="mr-auto">Inbox</h1>
+            <button
+              className="icon-button"
+              aria-label="Search threads"
+              title="Search threads"
+              aria-expanded={searching}
+              onClick={() => {
+                if (searching) {
+                  setQuery("");
+                  reset();
+                }
+                setSearching(!searching);
+              }}
+            >
+              <Search />
+            </button>
+            <button
+              className="icon-button"
+              aria-label="Show mailbox filters"
+              title="Filters and synchronization"
+              aria-expanded={filtering}
+              onClick={() => setFiltering(!filtering)}
+            >
+              <SlidersHorizontal />
+            </button>
+            <button
+              className="primary mobile-compose"
+              onClick={() => compose({ mode: "new" })}
+            >
+              <PenLine />
+              Compose
+            </button>
+          </div>
+          {searching && (
+            <FieldSearch
+              label="Search threads"
+              value={query}
+              change={(q) => {
+                setQuery(q);
+                reset();
+              }}
+            />
+          )}
+          <div className="tabs flex items-center gap-5">
+            {["all", "review"].map((k) => (
+              <button
+                key={k}
+                className="quiet"
+                aria-pressed={k === filter}
+                onClick={() => {
+                  setFilter(k);
+                  reset();
+                }}
+              >
+                {k === "all" ? "All" : "Needs review"}
+                {k === "review" && status.reviewCount > 0 && (
+                  <span>{status.reviewCount}</span>
+                )}
+              </button>
+            ))}
+            {filter !== "all" && filter !== "review" && <small>{filter}</small>}
+          </div>
+          {filtering && (
+            <div className="line">
+              {capture ? (
+                <button
+                  className="quiet"
+                  onClick={() => compose({ mode: "simulate" })}
+                >
+                  Simulate mail
+                </button>
+              ) : (
+                status.reader !== "none" && (
+                  <button
+                    disabled={busy}
+                    className="quiet"
+                    onClick={() => run("sync_mail")}
+                  >
+                    <RefreshCw />
+                    Sync mail
+                  </button>
+                )
+              )}
+              <select
+                aria-label="Filter threads"
+                value={filter}
+                onChange={(e) => {
+                  setFilter(e.target.value);
+                  reset();
+                }}
+              >
+                <option value="all">All threads</option>
+                <option value="inbox">Received</option>
+                <option value="drafts">Drafts</option>
+                <option value="sent">Sent</option>
+                <option value="review">Needs review</option>
+              </select>
+              {status.historyIncomplete && (
+                <small>
+                  {status.reader === "none"
+                    ? "Local history"
+                    : "Partial history"}
+                </small>
+              )}
             </div>
           )}
-          {drafts.map((d) => (
-            <DraftReviewEditor compact key={d.id} draft={d} open={open} />
-          ))}
-        </section>
-      )}
-      <footer className="conversation-actions">
-        <Button
-          variant="primary"
-          onClick={() =>
-            open(
-              selectedThread
-                ? { kind: "draft", thread: selectedThread }
-                : { kind: "draft", contactId: contact.id, campaignId, newConversation: true },
-            )
-          }
-        >
-          <Mail size={15} />
-          {selectedThread ? "Write reply" : "New conversation"}
-        </Button>
-        {selectedThread && (
-          <>
-            <Button
-              onClick={() =>
-                open({ kind: "draft", thread: selectedThread, branch: true })
+        </div>
+        <div className="scroll">
+          {!rows?.length && (
+            <Empty
+              title={
+                !rows
+                  ? "Loading…"
+                  : query || filter !== "all" || offset
+                    ? "No matching threads"
+                    : "No conversations yet"
               }
-            >
-              <GitBranch size={15} />
-              New conversation branch
-            </Button>
-            <Button
-              disabled={
-                busy ||
-                !messages.some((m) => m.direction === "Inbound") ||
-                jobs.some((j) => ["Pending", "Running"].includes(j.state))
-              }
-              onClick={() =>
-                void mutate(
-                  "retry_reply",
-                  { threadId: selectedThread.id },
-                  "Reply preparation queued.",
-                )
-              }
-            >
-              <Sparkles size={15} />
-              Prepare reply
-            </Button>
-            {settings.mail.mode.startsWith("Capture") && (
-              <Button
-                variant="ghost"
-                onClick={() =>
-                  open({ kind: "simulate", thread: selectedThread })
-                }
-              >
-                Test reply
-              </Button>
-            )}
-          </>
-        )}
-      </footer>
-    </section>
-  ) : (
-    <EmptyState
-      icon={<Mail />}
-      title="Choose a contact"
-      action={
-        <Button onClick={() => navigate("Contacts")}>Open contacts</Button>
-      }
-    >
-      Your contact’s chronological history and individual conversation branches
-      appear here.
-    </EmptyState>
-  );
-  return (
-    <div className="correspondence-workspace">
-      <div className="list-toolbar">
-        <div className="queue-tabs" role="tablist" aria-label="Inbox category">
-          {["Correspondence", "Needs decision", "Needs routing"].map((value) => (
+            />
+          )}
+          {rows?.map((row) => (
             <button
-              key={value}
-              role="tab"
-              aria-selected={category === value}
-              className={category === value ? "active" : ""}
-              onClick={() => setCategory(value)}
+              className="thread"
+              aria-current={row.thread === current ? "true" : undefined}
+              key={row.thread}
+              onClick={() => select(row.thread)}
             >
-              {value}
-              {value === "Needs decision" && <span>{workspace.messages.filter(m => m.needsDecision && allowedThreads.some(t => t.id === m.threadId)).length}</span>}
-              {value === "Needs routing" && (
-                <span>{workspace.quarantine.length}</span>
+              <span className="line">
+                <b className={row.pending ? "review-mark" : ""}>{peer(row)}</b>
+                <time>
+                  {new Date(row.at).toLocaleDateString(undefined, {
+                    month: "short",
+                    day: "numeric",
+                  })}
+                </time>
+              </span>
+              <span>{row.subject || "(No subject)"}</span>
+              <small>{row.preview}</small>
+              {!!row.pending && (
+                <span className="pending">
+                  {row.state === "Draft" && row.pending === 1
+                    ? "Draft"
+                    : row.pending + " pending"}
+                </span>
               )}
             </button>
           ))}
+          <Pager
+            offset={offset}
+            count={rows?.length}
+            setOffset={(v) => {
+              setOffset(v);
+              select(undefined);
+            }}
+          />
         </div>
-        <span className="field-hint">
-          {settings.mail.receiveEnabled &&
-          settings.app.mailboxWorkspace === workspace.id
-            ? "Monitoring this workspace"
-            : settings.mail.receiveEnabled && settings.app.mailboxWorkspace
-              ? "Mailbox routes to another workspace"
-              : "Mailbox connection is optional until delivery"}
-        </span>
       </div>
-      {category === "Needs routing" ? (
-        <div className="draft-list">
-          {workspace.quarantine.length ? (
-            workspace.quarantine.map((item) => (
-              <article className="draft-card" key={item.id}>
-                <header>
-                  <div>
-                    <strong>{item.direction === "Outbound" ? "To " + item.to : item.from}</strong>
-                    <small className="block">{formatDate(item.at)}</small>
-                  </div>
-                  <Badge tone="warning">Needs routing</Badge>
-                </header>
-                <div className="draft-content">
-                  <h3>{item.subject}</h3>
-                  <div className="message-body">{item.body}</div>
-                  <p className="inline-note">
-                    {item.reason ||
-                      "The sender or thread could not be matched reliably."}{" "}
-                    Verify the contact and retry routing. The original message
-                    is preserved.
-                  </p>
-                </div>
-                <footer>
-                  <Button onClick={() => open({ kind: "contact" })}>
-                    <Plus size={14} />
-                    Add contact
-                  </Button>
-                  <Button
-                    variant="primary"
-                    disabled={busy}
-                    onClick={() =>
-                      void mutate(
-                        "import_quarantined",
-                        { id: item.id, version: item.version },
-                        "Routing retried.",
-                      )
-                    }
-                  >
-                    Retry routing
-                  </Button>
-                </footer>
-              </article>
-            ))
-          ) : (
-            <EmptyState
-              icon={<CheckInboxIcon />}
-              title="No messages need routing"
-            >
-              Incoming messages with uncertain senders or thread matches are
-              held here.
-            </EmptyState>
-          )}
-        </div>
-      ) : !workspace.contacts.length ? (
-        <EmptyState
-          icon={<Inbox />}
-          title="Your correspondence starts with a contact"
-          action={
-            <Button variant="primary" onClick={() => navigate("Contacts")}>
-              <Plus />
-              Add contact
-            </Button>
-          }
-        >
-          Keep separate campaigns and conversations under one relationship
-          history. Agents receive only the relevant contact and conversation
-          context.
-        </EmptyState>
+      {current ? (
+        <Reader
+          key={current}
+          thread={current}
+          back={() => select(undefined)}
+          compose={compose}
+        />
       ) : (
-        <ResizablePanels
-          id={
-            campaignId
-              ? `dispatch.campaign.${campaignId}.replies`
-              : "dispatch.inbox"
-          }
-          left={left}
-          right={right}
-          defaultWidth={320}
-          minWidth={260}
+        <section className="reader onboarding">
+          <div>
+            <div className="emblem">
+              {status.reader === "none" ? (
+                <Tray size={30} />
+              ) : (
+                <MailOpen size={30} />
+              )}
+            </div>
+            {!rows ? (
+              <p>Loading conversations…</p>
+            ) : query || filter !== "all" || offset ? (
+              <>
+                <h2>No matching conversations</h2>
+                <p>Try another search or clear your filters.</p>
+                <button
+                  onClick={() => {
+                    setQuery("");
+                    setFilter("all");
+                    reset();
+                  }}
+                >
+                  Clear filters
+                </button>
+              </>
+            ) : status.reader === "none" ? (
+              <>
+                <h2>Bring your inbox to Dispatch</h2>
+                <p>
+                  {capture
+                    ? "Connect an account in Settings or try a local conversation with simulated mail."
+                    : "Connect a mail reader in Settings or compose a new message."}
+                </p>
+                {capture && (
+                  <button onClick={() => compose({ mode: "simulate" })}>
+                    Simulate message
+                  </button>
+                )}{" "}
+                <button onClick={() => go({ page: "Settings" })}>
+                  Open Settings
+                </button>
+              </>
+            ) : (
+              <>
+                <h2>Select a conversation</h2>
+                <p>{status.sync}</p>
+              </>
+            )}
+          </div>
+        </section>
+      )}
+      {draft && (
+        <Composer
+          {...draft}
+          close={() => compose(undefined)}
+          open={(thread) => {
+            reset();
+            setFilter("all");
+            setQuery("");
+            select(thread);
+          }}
         />
       )}
     </div>
   );
 }
-function CheckInboxIcon() {
-  return <FileText size={24} />;
+
+export function Focused({ expand, initial, back }: { expand: (thread?: string) => void; initial?:string; back?:()=>void }) {
+  const { status, report } = useClient();
+  const rows = useRows<Preview>("search_threads", { filter: "review" });
+  const [selected, select] = useState(
+    initial || new URLSearchParams(location.search).get("thread") || undefined,
+  );
+  const [draft, compose] = useState<Compose>();
+  const thread = selected || rows?.[0]?.thread;
+  useEffect(() => { if(thread && !selected) select(thread); },[thread, selected]);
+  const full = () => {
+    // Let FRAME finish the request against the review URL before changing routes.
+    void windowCommand("expand").then(() => expand(thread)).catch(report);
+  };
+  return (
+    <main className="focused">
+      <header className="flex items-center gap-3">
+        <img width="26" src="/favicon.svg" alt="" />
+        {back ? <button onClick={back}>← Overview</button> : <strong className="text-xl tracking-tight">Dispatch</strong>}
+        <small className="ml-auto">
+          {status.paused
+            ? "Paused"
+            : !status.live
+              ? "Local capture"
+              : status.autoSend && status.enabled && !status.agentPaused
+                ? "Live · Automatic"
+                : "Live · Manual"}
+        </small>
+        <button
+          className="icon-button"
+          title="Expand"
+          aria-label="Expand"
+          onClick={full}
+        >
+          <Maximize2 />
+        </button>
+        <button
+          className="icon-button"
+          aria-label="Close"
+          onClick={() => void windowCommand("close").catch(report)}
+        >
+          <X />
+        </button>
+      </header>
+      {thread ? (
+        <div className="focus-body">
+          <WorkList only={thread} open={()=>{}}/>
+          <Reader key={thread} thread={thread} compose={compose} back={full} />
+        </div>
+      ) : (
+        <Empty title={rows ? "Nothing needs review" : "Opening…"} />
+      )}
+      {draft && (
+        <Composer {...draft} close={() => compose(undefined)} open={select} />
+      )}
+    </main>
+  );
 }

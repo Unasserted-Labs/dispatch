@@ -1,3 +1,4 @@
+import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
@@ -6,7 +7,7 @@ const apiUrl = new URL(process.env.DISPATCH_API_URL || process.env["services__di
 if (apiUrl.hostname === "localhost") apiUrl.hostname = "127.0.0.1";
 const target = apiUrl.origin;
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(),tailwindcss()],
   resolve: { dedupe: ["react", "react-dom"] },
   server: {
     host: "127.0.0.1",

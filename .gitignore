@@ -16,3 +16,9 @@ artifacts/
 **/__pycache__/
 **/test-results/
 **/playwright-report/
+**/DispatchMailboxV1/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+
+/.frame/
