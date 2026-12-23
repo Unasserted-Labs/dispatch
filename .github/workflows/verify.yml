@@ -46,6 +46,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - run: python scripts/prepare-frame.py
       - name: Install frontend dependencies
         run: npm --prefix src/Dispatch.Web ci --no-audit --no-fund
       - name: Typecheck and build UI
@@ -66,12 +67,18 @@ jobs:
       - name: Exercise local SMTP and IMAP over TLS
         if: runner.os == 'Linux'
         run: python tests/mail-loopback.py
+      - name: Test HTTPS sessions and listener isolation
+        if: runner.os == 'Linux'
+        run: python tests/server.py
       - name: Publish standalone executable
         run: dotnet publish src/Dispatch.Api/Dispatch.Api.csproj -c Release -r ${{ matrix.runtime }} -p:DispatchStandalone=true -o artifacts/${{ matrix.runtime }}
       - name: Test standalone first run, MCP and restart
         env:
           DISPATCH_EXECUTABLE: artifacts/${{ matrix.runtime }}/${{ matrix.executable }}
         run: python tests/verify.py
+      - name: Exercise Windows GUI and background launchers
+        if: runner.os == 'Windows'
+        run: python tests/windows-desktop.py artifacts/win-x64
       - name: Exercise packaged browser workflows
         if: runner.os == 'Linux'
         env:
@@ -80,6 +87,16 @@ jobs:
           npm --prefix tests/Dispatch.Browser ci --no-audit --no-fund
           npm --prefix tests/Dispatch.Browser exec -- playwright install --with-deps chromium
           npm --prefix tests/Dispatch.Browser test
+      - name: Exercise native Linux window and renderer shutdown
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-0 libnotify4 libnotify-bin python3-xlib x11-utils x11-xserver-utils xvfb xauth
+          export PYTHONPATH="$(echo .frame/*/benchmarks)"
+          xvfb-run -a -s "-screen 0 1600x1100x24" /usr/bin/python3 tests/with-tray.py bash tests/desktop-smoke.sh artifacts/linux-x64/Dispatch
+      - name: Publish and exercise renderer with alternate FRAME backend
+        if: runner.os == 'Linux'
+        run: python3 .frame/*/eng/probe.py src/Dispatch.Api Dispatch.Api "http://127.0.0.1:5288/#pair=$(printf '%064d' 0)"
       - uses: actions/upload-artifact@v4
         with:
           name: dispatch-${{ matrix.runtime }}
@@ -99,3 +116,73 @@ jobs:
             tests/Dispatch.Browser/test-results/
             tests/Dispatch.Browser/playwright-report/
           if-no-files-found: ignore
+
+  postgres:
+    name: PostgreSQL mailbox contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: dispatch-test
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: python3 scripts/prepare-frame.py
+      - run: dotnet build src/Dispatch.Api -c Release
+      - run: python tests/verify.py
+        env:
+          DISPATCH_TEST_POSTGRES: Host=127.0.0.1;Username=postgres;Password=dispatch-test
+
+  mac:
+    if: false # macOS is deferred during the FRAME desktop migration.
+    name: macOS Apple silicon standalone and restart
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: bash scripts/publish-standalone.sh osx-arm64
+      - run: python tests/verify.py
+        env:
+          DISPATCH_EXECUTABLE: artifacts/osx-arm64/Dispatch
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dispatch-osx-arm64
+          path: artifacts/osx-arm64/
+          if-no-files-found: error
+
+  container:
+    name: Headless container
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and exercise private HTTPS listener
+        run: |
+          docker build -t dispatch .
+          mkdir "$RUNNER_TEMP/dispatch-test"
+          cd "$RUNNER_TEMP/dispatch-test"
+          openssl rand -hex 32 > owner.key
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost -addext subjectAltName=DNS:localhost -keyout server.key -out server.crt
+          openssl pkcs12 -export -out dispatch.pfx -inkey server.key -in server.crt -passout pass:fixture
+          chmod 644 dispatch.pfx
+          docker run -d --name dispatch-ci -p 127.0.0.1:8443:8443 -v "$PWD:/keys:ro" \
+            -e Server__Origin=https://localhost:8443 -e Server__Certificate=/keys/dispatch.pfx \
+            -e Server__CertificatePassword=fixture -e Server__KeyFile=/keys/owner.key dispatch
+          curl -fsS --retry 15 --retry-delay 2 --retry-all-errors --cacert server.crt https://localhost:8443/health || { docker logs dispatch-ci; exit 1; }
+          curl -fsS --cacert server.crt https://localhost:8443/ | grep 'id="root"'

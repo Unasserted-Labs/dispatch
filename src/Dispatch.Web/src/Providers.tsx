@@ -7,12 +7,11 @@ export type Adapter = {
   id: string;
   label: string;
   kind: "reader" | "sender" | "ai";
-  setup: "server" | "gmail" | "chatgpt" | "key" | "local";
+  setup: "server" | "chatgpt" | "key" | "local";
   remote: boolean;
 };
 type Model = { id: string; name: string };
 export type Catalog = {
-  gmail: { connected: boolean; canSend: boolean };
   chatGpt: {
     connected: boolean;
     planEnabled: boolean;
@@ -61,15 +60,45 @@ export function returningPage() {
   return "Inbox";
 }
 
+function BrowserSetup({ provider, close }: { provider: string; close: () => void }) {
+  return (
+    <Modal title={`Connect ${provider} in your browser`} onClose={close}>
+      <div className="stack">
+        <p>
+          Keep Dispatch running. On this computer, open the private link in
+          {" "}<code>DispatchMailboxV1/owner-launch.txt</code> in your browser.
+          The file is in your Dispatch data folder. Never share this link.
+        </p>
+        <p>
+          Already used the link? Visit <code>{location.origin}</code> in the
+          paired browser. If you lost that session, quit Dispatch from the tray
+          and restart it to create a new link.
+        </p>
+        <p>
+          In the browser, open <strong>Agent</strong>{" "}
+          and start {provider} sign-in there. Finish in that same browser, then
+          return here and refresh.
+        </p>
+        <button className="primary" data-autofocus onClick={close}>
+          Got it
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
 function useSignIn() {
   const { run, report, route } = useClient();
-  return async (method: "chatgpt_start" | "gmail_start", input: object) => {
+  const [provider, setProvider] = useState<string>();
+  async function start(method: "chatgpt_start", input: object) {
+    // The HTTP-only OAuth state cookie must be set in the browser handling the callback.
+    if (window.frameDesktop) {
+      setProvider("ChatGPT");
+      return;
+    }
     const result = await run<{ url: string }>(method, input);
     if (!result) return;
-    const issuer =
-      method === "chatgpt_start"
-        ? "https://auth.openai.com"
-        : "https://accounts.google.com";
+    const issuer = "https://auth.openai.com";
     const url = new URL(result.url);
     if (url.origin !== issuer) {
       report("Unexpected sign-in host.");
@@ -81,111 +110,13 @@ function useSignIn() {
       /* Return to Inbox instead. */
     }
     location.assign(url.href);
+  }
+  return {
+    start,
+    browserSetup: provider && (
+      <BrowserSetup provider={provider} close={() => setProvider(undefined)} />
+    ),
   };
-}
-
-export function Gmail({ gmail }: { gmail: Catalog["gmail"] }) {
-  const { status, busy, run } = useClient();
-  const [show, setShow] = useState(false);
-  const start = useSignIn();
-  const send = gmail.connected && !gmail.canSend;
-  const title = send
-    ? "Add Gmail sending"
-    : gmail.connected
-      ? "Reconnect Gmail"
-      : "Connect Gmail";
-  return (
-    <>
-      <button disabled={busy} onClick={() => setShow(true)}>
-        {title}
-      </button>
-      {gmail.connected && (
-        <button
-          disabled={busy}
-          onClick={() => {
-            if (
-              confirm(
-                "Disconnect Gmail for " +
-                  status.email +
-                  " and remove its local authorization?",
-              )
-            )
-              run("gmail_disconnect", {}, "Gmail disconnected");
-          }}
-        >
-          Disconnect Gmail
-        </button>
-      )}
-      {show && (
-        <Modal
-          title={title}
-          subtitle={status.email}
-          onClose={() => setShow(false)}
-        >
-          <form
-            className="stack"
-            autoComplete="off"
-            onSubmit={(e) => {
-              e.preventDefault();
-              const data = new FormData(e.currentTarget);
-              void start("gmail_start", {
-                clientId: data.get("clientId") || "",
-                clientSecret: data.get("clientSecret") || "",
-                send: gmail.connected,
-                consent: true,
-              });
-            }}
-          >
-            {!gmail.connected && (
-              <>
-                <p>
-                  Enable the Gmail API in Google Cloud and create a Desktop app
-                  OAuth client. Use your own test account during development.
-                </p>
-                <label>
-                  Google client ID
-                  <input
-                    required
-                    name="clientId"
-                    data-autofocus
-                    spellCheck={false}
-                  />
-                </label>
-                <label>
-                  Google client secret
-                  <input
-                    required
-                    type="password"
-                    name="clientSecret"
-                    autoComplete="new-password"
-                  />
-                </label>
-              </>
-            )}
-            <p>
-              {gmail.connected
-                ? "Google will request read and send access. Live delivery stays off until you enable it separately."
-                : "Dispatch will request read access to cache recent Inbox and Sent conversations locally. You can add sending later."}
-            </p>
-            <p>
-              Use the matching Google account. Connecting replaces mail
-              settings, resets automation and revokes existing MCP grants.
-              Review AI and client permissions before sharing mail.
-            </p>
-            <label>
-              <input type="checkbox" required />
-              {gmail.connected
-                ? "Allow Gmail reading and sending"
-                : "Allow Gmail reading and local storage"}
-            </label>
-            <button disabled={busy} className="primary">
-              Continue to Google
-            </button>
-          </form>
-        </Modal>
-      )}
-    </>
-  );
 }
 
 function Usage() {
@@ -383,7 +314,7 @@ function usePlanModels(enabled: boolean) {
 export function AIConnection({ catalog }: { catalog?: Catalog }) {
   const { run, busy } = useClient();
   const [setup, setSetup] = useState<Adapter>();
-  const start = useSignIn();
+  const { start, browserSetup } = useSignIn();
   if (!catalog)
     return (
       <section className="event stack">
@@ -506,6 +437,7 @@ export function AIConnection({ catalog }: { catalog?: Catalog }) {
           </div>
         </>
       )}
+      {browserSetup}
       <FirstPlanUse enabled={account.planEnabled} />
       {setup && (
         <AiSetup

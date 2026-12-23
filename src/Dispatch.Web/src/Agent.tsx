@@ -148,7 +148,7 @@ function Automation({ config }: { config: AgentConfig }) {
         {restricted
           ? "Live replies require a mail reader and a non-scripted AI connection."
           : autoSend
-            ? "Only the original sender can receive a reply on the same thread. No added recipients or attachments."
+            ? "Replies stay on the original thread. Additional action permissions are configured below."
             : "Drafts stay local for review. The agent cannot send."}
       </p>
       <div className="line">
@@ -356,6 +356,7 @@ function Schedule({ config, onSave }: EditorProps) {
   );
 }
 
+import { Knowledge } from "./Workspace";
 export function Agent() {
   const catalog = useProviders();
   const {
@@ -395,6 +396,7 @@ export function Agent() {
           config={config}
         />
         <Schedule config={config} onSave={setConfig} />
+        <Knowledge />
         <Tasks />
       </div>
     </div>

@@ -10,6 +10,7 @@ const options = {
   configure: "Configure agent",
   delegate: "Delegate tasks",
   send: "Send replies",
+  initiate: "Start new conversations",
 };
 type Scope = keyof typeof options;
 type Grant = {
@@ -176,12 +177,13 @@ function Create({ close }: { close: () => void }) {
                 <input
                   type="checkbox"
                   checked={scopes.includes(key)}
-                  disabled={needsDraft && key === "draft"}
+                  disabled={(needsDraft && key === "draft") || (scopes.includes("initiate") && key==="send")}
                   onChange={(e) => {
                     const next = new Set(scopes);
                     if (e.target.checked) {
                       next.add(key);
-                      if (key === "send" || key === "delegate")
+                      if (key === "initiate") next.add("send");
+                      if (key === "initiate" || key === "send" || key === "delegate")
                         next.add("draft");
                     } else next.delete(key);
                     setScopes([...next]);
@@ -198,7 +200,7 @@ function Create({ close }: { close: () => void }) {
           )}
           {send && (
             <p className="warning">
-              {status.live
+              {scopes.includes("initiate") ? (status.live ? "Allows live email to new recipients, including scheduled messages." : "Allows new conversations in local capture only.") : status.live
                 ? "This client can send replies to real recipients on the original thread."
                 : "This grant only allows local capture of same-thread replies. Live delivery requires a new grant."}
             </p>

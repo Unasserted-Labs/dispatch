@@ -83,6 +83,7 @@ def exercise(app):
     assert grant["configuration"]["mcpServers"]["dispatch"]["env"] == {"DISPATCH_URL":app.url, "DISPATCH_AGENT_TOKEN":grant["token"]}
     with Client(app, grant["token"]) as client:
         assert set(client.tools) == {
+            "schedule_draft", "reschedule_email", "cancel_scheduled", "list_scheduled",
             "get_status", "list_capabilities", "setup_status", "request_setup", "get_activity",
             "search_threads", "get_thread", "save_draft", "submit_draft",
             "search_contacts", "save_contact", "get_agent_config", "update_instructions",

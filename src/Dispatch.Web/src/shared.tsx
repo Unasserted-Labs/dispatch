@@ -2,9 +2,11 @@ import { createContext, useContext, useEffect, useState } from "react";
 import { ArrowLeft, ArrowRight, Search } from "lucide-react";
 import { action } from "./api";
 
-export type Page = "Inbox" | "Contacts" | "Agent" | "Activity" | "Settings";
+export type Page = "Overview" | "Scheduled" | "Folders" | "Tasks" | "Inbox" | "Contacts" | "Agent" | "Activity" | "Settings";
 export type Route = {
+  setupMailbox?: string;
   page: Page;
+  compose?: boolean;
   thread?: string;
   query?: string;
   address?: string;
@@ -14,6 +16,12 @@ export type Status = Account & {
   live: boolean;
   paused: boolean;
   enabled: boolean;
+  autoSend: boolean;
+  agentPaused: boolean;
+  unread: number | null;
+  sentToday: number;
+  pending: number;
+  reviewCount: number;
   ai: string;
   reader: string;
   sender: string;
@@ -38,6 +46,7 @@ export type Preview = {
 export type Message = Omit<Preview, "preview" | "pending"> & {
   id: string;
   body: string;
+  author: string;
 };
 export type Contact = {
   email: string;

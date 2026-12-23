@@ -46,6 +46,7 @@ export const action = <T>(
 ) => api<T>("/api/action", "POST", { mailboxId, operation, input });
 let pairing: Promise<unknown> | undefined;
 export function pairBrowser() {
+  if(location.protocol==="https:") return Promise.resolve();
   if (!pairing) {
     const token = new URLSearchParams(window.location.hash.slice(1)).get(
       "pair",

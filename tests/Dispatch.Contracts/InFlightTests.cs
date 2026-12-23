@@ -197,14 +197,14 @@ public static class InFlightTests
             // before either the job or the corresponding message could record the response.
             box.Dispose();
             using (var db = new SqliteConnection(new SqliteConnectionStringBuilder {
-                DataSource = Path.Combine(directory.FullName, mailboxId + ".sqlite"), Pooling = false
+                DataSource = Path.Combine(directory.FullName, "dispatch.sqlite"), Pooling = false
             }.ToString()))
             {
                 db.Open();
                 using var crash = db.CreateCommand();
                 crash.CommandText = """
-                    UPDATE jobs SET status='Running' WHERE id=$job;
-                    UPDATE messages SET state='Submitting' WHERE id=(SELECT draft FROM jobs WHERE id=$job);
+                    UPDATE Jobs SET Status='Running' WHERE id=$job;
+                    UPDATE Messages SET State='Submitting' WHERE id=(SELECT draft FROM jobs WHERE id=$job);
                     """;
                 crash.Parameters.AddWithValue("$job", unknown);
                 Check(crash.ExecuteNonQuery() == 2, "Failed to prepare interrupted delivery fixture.");

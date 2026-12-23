@@ -1,0 +1,31 @@
+@import "@fontsource-variable/geist/index.css";
+@import "@fontsource-variable/source-serif-4/index.css";
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+@theme static {
+  --color-porcelain: #f8f5ef;
+  --color-ink: #191816;
+  --color-graphite: #615e59;
+  --color-hairline: #d6d0c7;
+  --color-vermilion: #e94b20;
+  --font-sans: "Geist Variable", "Segoe UI", sans-serif;
+  --font-serif: "Source Serif 4 Variable", Georgia, serif;
+}
+:root {
+  color-scheme: light;
+  --bg: var(--color-porcelain);
+  --rail: #f3efe8;
+  --line: var(--color-hairline);
+  --ink: var(--color-ink);
+  --muted: var(--color-graphite);
+  --accent: var(--ink);
+  --on: #fff;
+  --hover: #eee9e1;
+  --tint: #e8e1d8;
+  --warning: #983416;
+  --shadow: 0 12px 40px #2a231929;
+  font: 14px/1.45 var(--font-sans);
+  color: var(--ink);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+}

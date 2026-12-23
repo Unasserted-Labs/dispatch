@@ -5,11 +5,11 @@ using Dispatch.Domain;
 using Dispatch.Mail;
 using Microsoft.AspNetCore.DataProtection;
 
+await RuntimeTests.Run();
 await AdapterTests.Run();
 await InFlightTests.Run();
-await GmailTests.Run();
 await OpenAITests.Run();
-Console.WriteLine("PASS independent provider registrations, Gmail and OpenAI protocol tests");
+Console.WriteLine("PASS independent provider registrations, OpenAI protocol tests");
 
 static class AdapterTests
 {
