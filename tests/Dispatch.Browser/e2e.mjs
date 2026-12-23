@@ -181,6 +181,15 @@ try {
   await click("Reply");
   await fill("Message", "Yes, your order will be ready on Friday morning.");
   await click("Save draft", dialog());
+  const overview = await context.newPage();
+  await overview.setViewportSize({width:400,height:560});
+  await overview.goto(origin + "/overview");
+  await overview.getByRole("button",{name:/Shipping question/}).click();
+  await overview.getByRole("heading",{name:"Shipping question"}).waitFor();
+  await overview.getByRole("button",{name:/Overview/}).click();
+  await overview.getByRole("button",{name:"Open Dispatch"}).click();
+  await overview.getByRole("navigation").waitFor();
+  await overview.close();
   const focus = await context.newPage();
   await focus.goto(origin + "/focus/review");
   await focus.getByRole("heading", { name: "Shipping question" }).waitFor();
@@ -215,6 +224,19 @@ try {
       await click("Dismiss");
     await shot(name.toLowerCase());
     if (name === "Agent") {
+      // A WebView cannot transfer its HTTP-only OAuth cookie to the system browser.
+      let started = false;
+      const observe = request => {
+        if (request.postData()?.includes("chatgpt_start")) started = true;
+      };
+      page.on("request", observe);
+      await page.evaluate(() => { window.frameDesktop = { ready: true, call: async () => "ok" }; });
+      await click("Continue with ChatGPT");
+      await dialog().getByText("Connect ChatGPT in your browser").waitFor();
+      await click("Got it", dialog());
+      await page.evaluate(() => { delete window.frameDesktop; });
+      page.off("request", observe);
+      assert.equal(started, false, "OAuth must start inside the paired browser");
       await click("Connect scripted AI");
       await click("Preview thread");
       await dialog()
@@ -284,6 +306,20 @@ try {
       name + " overflow",
     );
   }
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await click("Add mailbox");
+  await dialog().getByLabel("Mailbox address").fill("setup@example.org");
+  await click("Continue to providers");
+  for (const provider of ["Gmail", "Yahoo"]) {
+    await click(provider);
+    await dialog().locator('input[name="appPassword"][type="password"]').waitFor();
+    await dialog().getByText("Test and connect").waitFor();
+    await click("Back");
+  }
+  await click("Custom IMAP / SMTP");
+  await dialog().getByLabel("Read mail").selectOption("imap");
+  await dialog().getByLabel("Send mail").selectOption("smtp");
+  assert.equal(await dialog().locator('input[type="password"]').count(), 2);
   assert.deepEqual(errors, []);
   console.log(
     "PASS owner pairing, Inbox, reply, capture, contacts, global search, activity links and mobile navigation",

@@ -73,6 +73,14 @@ public sealed class AgentBridge : IDisposable
 [McpServerToolType]
 public sealed class DispatchTools(AgentBridge bridge)
 {
+    [McpServerTool, Description("Schedule an authorized draft by Unix milliseconds. Explicitly match live mode. New conversations require initiate.")]
+    public Task<string> schedule_draft(string id, long due, bool live, CancellationToken ct) => bridge.Call(new {id,due,live},ct);
+    [McpServerTool, Description("Change the time of a scheduled draft in Unix milliseconds.")]
+    public Task<string> reschedule_email(string id, long due, bool live, CancellationToken ct) => bridge.Call(new {id,due,live},ct);
+    [McpServerTool, Description("Return a pending scheduled email to drafts.")]
+    public Task<string> cancel_scheduled(string id, CancellationToken ct) => bridge.Call(new {id},ct);
+    [McpServerTool(ReadOnly=true), Description("List scheduled messages owned by this connection.")]
+    public Task<string> list_scheduled(CancellationToken ct) => bridge.Call(new {},ct);
     [McpServerTool(ReadOnly = true), Description("Read mailbox identity, sync state, delivery mode and runner state.")]
     public Task<string> get_status(CancellationToken ct) => bridge.Call(new { }, ct);
 

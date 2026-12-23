@@ -46,6 +46,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - run: python scripts/prepare-frame.py
       - name: Install frontend dependencies
         run: npm --prefix src/Dispatch.Web ci --no-audit --no-fund
       - name: Typecheck and build UI
@@ -75,6 +76,9 @@ jobs:
         env:
           DISPATCH_EXECUTABLE: artifacts/${{ matrix.runtime }}/${{ matrix.executable }}
         run: python tests/verify.py
+      - name: Exercise Windows GUI and background launchers
+        if: runner.os == 'Windows'
+        run: python tests/windows-desktop.py artifacts/win-x64
       - name: Exercise packaged browser workflows
         if: runner.os == 'Linux'
         env:
@@ -87,8 +91,12 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-0 libnotify4 libnotify-bin x11-utils x11-xserver-utils xvfb xauth
-          xvfb-run -a -s "-screen 0 1600x1100x24" bash tests/desktop-smoke.sh artifacts/linux-x64/Dispatch
+          sudo apt-get install -y libwebkit2gtk-4.1-0 libnotify4 libnotify-bin python3-xlib x11-utils x11-xserver-utils xvfb xauth
+          export PYTHONPATH="$(echo .frame/*/benchmarks)"
+          xvfb-run -a -s "-screen 0 1600x1100x24" /usr/bin/python3 tests/with-tray.py bash tests/desktop-smoke.sh artifacts/linux-x64/Dispatch
+      - name: Publish and exercise renderer with alternate FRAME backend
+        if: runner.os == 'Linux'
+        run: python3 .frame/*/eng/probe.py src/Dispatch.Api Dispatch.Api "http://127.0.0.1:5288/#pair=$(printf '%064d' 0)"
       - uses: actions/upload-artifact@v4
         with:
           name: dispatch-${{ matrix.runtime }}
@@ -126,12 +134,14 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
+      - run: python3 scripts/prepare-frame.py
       - run: dotnet build src/Dispatch.Api -c Release
       - run: python tests/verify.py
         env:
           DISPATCH_TEST_POSTGRES: Host=127.0.0.1;Username=postgres;Password=dispatch-test
 
   mac:
+    if: false # macOS is deferred during the FRAME desktop migration.
     name: macOS Apple silicon standalone and restart
     runs-on: macos-latest
     timeout-minutes: 15

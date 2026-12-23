@@ -12,6 +12,7 @@ public sealed class Scripted : IAIProvider
         var proposal = input switch
         {
             _ when Risk.NeedsReview(input) => new Proposal("Decision", "Owner review required."),
+            _ when input.Task=="create a task" => new Proposal("Actions","""[{"kind":"Todo","value":"Review message"}]"""),
             _ when input.Task.Contains("draft", StringComparison.OrdinalIgnoreCase) => new Proposal("Draft", acknowledgment),
             _ when input.Subject.Contains('?') || input.Body.Contains('?') => new Proposal("Reply", acknowledgment),
             _ => new Proposal("Decision", "No clear question. Review before replying.")

@@ -1030,3 +1030,23 @@ button.primary:hover:not(:disabled) {
 .focused .letter {padding:18px 0}
 .focused .letter .prose {margin:14px 0}
 .focused .tools {padding:10px 0}
+
+.overview.panel { height:100dvh; background:var(--paper,#faf9f6) }
+.overview .content { max-width:680px; margin:auto; padding:24px; gap:14px }
+.stats { display:grid;grid-template-columns:repeat(3,1fr);padding:15px 0;border-block:1px solid var(--line) }
+.stats strong,.work-row small { display:block }
+.stats strong { font-size:24px;letter-spacing:-1px }
+.work-row { width:100%;justify-content:space-between;text-align:left;white-space:normal;height:auto;padding-block:10px;border-bottom:1px solid var(--line) }
+.work-row button { white-space:normal;height:auto;text-align:left }
+.promote { position:sticky;bottom:8px;width:100% }
+details summary { cursor:pointer;font-size:13px;padding-block:10px;overflow-wrap:anywhere }
+details pre { white-space:pre-wrap;max-height:300px;overflow:auto }
+nav { overflow:auto }
+.focus-body { display:flex;flex-direction:column;min-height:0;overflow:auto }
+.focus-body .reader { flex:1;min-height:220px }
+.focus-body .work-row { padding-inline:18px }
+aside { min-height:0 }
+@media (max-width:640px) {
+  nav { justify-content:flex-start }
+  nav button { flex:0 0 76px }
+}

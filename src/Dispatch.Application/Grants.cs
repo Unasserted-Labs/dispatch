@@ -6,7 +6,7 @@ namespace Dispatch.Application;
 
 public sealed partial class Mailbox
 {
-    static readonly string[] Scopes = ["read", "draft", "contacts", "delegate", "configure", "send"];
+    static readonly string[] Scopes = ["read", "draft", "contacts", "delegate", "configure", "send", "initiate"];
     sealed record Grant(string Id, string Name, string[] Scopes, bool Live, bool Revoked);
     Grant? caller;
     Grant? FindGrant(string id)
@@ -27,7 +27,8 @@ public sealed partial class Mailbox
             or "get_task" or "list_tasks" or "setup_status" => "read",
         "save_contact" => "contacts",
         "save_draft" => "draft",
-        "submit_draft" => "send",
+        "list_scheduled" => "read",
+        "submit_draft" or "schedule_draft" or "reschedule_email" or "cancel_scheduled" => "send",
         "assign_task" or "message_agent" or "cancel_task" => "delegate",
         "request_setup" or "get_agent_config" or "update_instructions" or "set_schedule" or "pause_agent" or "resume_agent" => "configure",
         _ => null
@@ -54,20 +55,21 @@ public sealed partial class Mailbox
     {
         db.MailboxId,
         scopes = caller?.Scopes ?? Scopes,
-        canSync = Reader != "none" && (Reader != "gmail" || Gmail.Connected),
+        canSync = Reader != "none",
         canDraft = Can("save_draft"),
-        canSubmit = Can("submit_draft") && !Paused && (!Live || (Sender != "none" && (Sender != "gmail" || Gmail.CanSend))),
+        canSubmit = Can("submit_draft") && !Paused && (!Live || Sender != "none"),
         canConfigure = Can("update_instructions"),
         canDelegate = Can("assign_task") && Running,
         runner = Running ? "available" : "disconnected or paused",
         live = Live,
-        sameThreadOnly = caller != null
+        sameThreadOnly = caller != null && !caller.Scopes.Contains("initiate")
     };
     object CreateGrant(JsonElement input)
     {
         var name = Required(input, "name", 100);
         var scopes = Strings(input, "scopes", Scopes.Length);
         if (scopes.Contains("send") && Live != Flag(input, "live")) throw new DomainError("Delivery mode changed. Review this grant.", 409);
+        if (scopes.Contains("initiate") && !scopes.Contains("send")) throw new DomainError("Initiating conversations requires send.");
         if (!scopes.Contains("read") || scopes.Except(Scopes).Any() ||
             (scopes.Intersect(["send", "delegate"]).Any() && !scopes.Contains("draft")))
             throw new DomainError("Read is required. Sending and delegation also require draft access.");
@@ -76,6 +78,8 @@ public sealed partial class Mailbox
         db.Insert(new AccessGrant(id, name, Hash(token), JsonSerializer.Serialize(scopes), Live, false));
         db.Log(actor, "grant", "Created " + id + " · " + string.Join(", ", scopes));
         var command = Environment.ProcessPath!;
+        if (OperatingSystem.IsWindows() && Path.GetFileName(command).Equals("DispatchDesktop.exe", StringComparison.OrdinalIgnoreCase))
+            command = Path.Combine(Path.GetDirectoryName(command)!, "Dispatch.exe");
         string[] args = Path.GetFileNameWithoutExtension(command).Equals("dotnet", StringComparison.OrdinalIgnoreCase)
             ? [Path.GetFullPath(Environment.GetCommandLineArgs()[0]), "--mcp"] : ["--mcp"];
         return new

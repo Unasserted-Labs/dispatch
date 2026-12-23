@@ -10,7 +10,7 @@ WORKDIR /source
 COPY Directory.Build.props global.json ./
 COPY src/ src/
 COPY --from=web /web/dist src/Dispatch.Web/dist
-RUN dotnet publish src/Dispatch.Api -c Release -p:DispatchEmbedUi=true -o /out
+RUN dotnet publish src/Dispatch.Api -c Release -p:DispatchEmbedUi=true -p:DispatchHeadless=true -o /out
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0
 WORKDIR /app

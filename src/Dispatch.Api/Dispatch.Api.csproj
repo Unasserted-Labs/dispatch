@@ -8,12 +8,27 @@
   <ItemGroup>
     <ProjectReference Include="../Dispatch.Application/Dispatch.Application.csproj" />
     <ProjectReference Include="../Dispatch.Mcp/Dispatch.Mcp.csproj" />
-    <ProjectReference Include="../Dispatch.Desktop/Dispatch.Desktop.csproj" />
+    <ProjectReference Include="../Dispatch.Desktop/Dispatch.Desktop.csproj" Condition="'$(DispatchHeadless)' != 'true'" />
   </ItemGroup>
   <ItemGroup Condition="'$(DispatchStandalone)' == 'true' Or '$(DispatchEmbedUi)' == 'true'">
     <EmbeddedResource Include="../Dispatch.Web/dist/**/*" LogicalName="DispatchUi/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
   <Target Name="RequireUi" BeforeTargets="BeforeBuild" Condition="'$(DispatchStandalone)' == 'true' Or '$(DispatchEmbedUi)' == 'true'">
     <Error Condition="!Exists('../Dispatch.Web/dist/index.html')" Text="Build src/Dispatch.Web before publishing DISPATCH." />
+  </Target>
+  <PropertyGroup Condition="'$(DispatchHeadless)' == 'true'">
+    <DefineConstants>$(DefineConstants);DISPATCH_HEADLESS</DefineConstants>
+  </PropertyGroup>
+  <!-- Share the runtime and managed application between GUI and console apphosts. -->
+  <PropertyGroup Condition="'$(DispatchStandalone)' == 'true' And '$(RuntimeIdentifier)' == 'win-x64'">
+    <PublishSingleFile>false</PublishSingleFile>
+  </PropertyGroup>
+  <Target Name="PublishDesktopLauncher" AfterTargets="Publish" DependsOnTargets="_GetAppHostPaths"
+          Condition="'$(DispatchStandalone)' == 'true' And '$(RuntimeIdentifier)' == 'win-x64' And '$(DispatchHeadless)' != 'true'">
+    <CreateAppHost AppHostSourcePath="$(AppHostSourcePath)"
+                   AppHostDestinationPath="$(PublishDir)DispatchDesktop.exe"
+                   AppBinaryName="$(AssemblyName)$(TargetExt)"
+                   IntermediateAssembly="@(IntermediateAssembly->'%(FullPath)')"
+                   WindowsGraphicalUserInterface="true" />
   </Target>
 </Project>

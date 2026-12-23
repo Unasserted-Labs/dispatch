@@ -16,7 +16,7 @@ public sealed class DispatchStore : IDisposable
     public string Address { get; }
 
     public DispatchStore(string directory, string id, string address) : this(DatabaseSettings.Local(directory), id, address) { }
-    public DispatchStore(DatabaseSettings settings, string? id = null, string? address = null)
+    public DispatchStore(DatabaseSettings settings, string? id = null, string? address = null, bool activate = true)
     {
         factory = settings;
         using var db = factory.CreateDbContext();
@@ -24,7 +24,7 @@ public sealed class DispatchStore : IDisposable
         using var tx = db.Database.BeginTransaction();
         var account = id == null ? db.Accounts.SingleOrDefault(x => x.Active) : db.Accounts.SingleOrDefault(x => x.MailboxId == id);
         if (account is null && id != null && address == null) throw new DomainError("Mailbox not found.", 404);
-        if (account is null || !account.Active)
+        if (account is null || (activate && !account.Active))
         {
             db.Accounts.Where(x => x.Active).ExecuteUpdate(s => s.SetProperty(x => x.Active, false));
             if (account == null)
@@ -46,6 +46,12 @@ public sealed class DispatchStore : IDisposable
         }
         tx.Commit();
     }
+
+    public void Activate() => Atomic(() =>
+    {
+        Use(c => c.Accounts.Where(a => a.Active).ExecuteUpdate(s => s.SetProperty(a=>a.Active,false)));
+        Use(c => c.Accounts.Where(a => a.MailboxId==MailboxId).ExecuteUpdate(s => s.SetProperty(a=>a.Active,true)));
+    });
 
     public void Dispose() => current?.Dispose();
 

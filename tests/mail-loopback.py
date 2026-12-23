@@ -109,7 +109,11 @@ class Session(socketserver.StreamRequestHandler):
                         self.send(f'* LIST () "/" "{folder}"')
                 if not args[-1]:
                     self.send('* LIST (\\Noselect) "/" ""')
-            elif cmd == "EXAMINE":
+            elif cmd == "STATUS":
+                self.send(f'* STATUS "INBOX" (UNSEEN {len(self.server.folders["INBOX"])})')
+            elif cmd == "CREATE":
+                self.server.folders[args[0]] = []
+            elif cmd in ("EXAMINE", "SELECT"):
                 if args[0] == "Sent" and self.server.outage.is_set():
                     self.send(f"{tag} NO temporarily unavailable")
                     continue
@@ -118,12 +122,18 @@ class Session(socketserver.StreamRequestHandler):
                 self.send(f"* {len(selected)} EXISTS")
                 self.send(f"* OK [UIDVALIDITY {self.server.epoch}] local")
                 self.send(f"* OK [UIDNEXT {len(selected)+1}] next")
-                self.send(f"{tag} OK [READ-ONLY] opened")
+                access = "READ-ONLY" if cmd == "EXAMINE" else "READ-WRITE"
+                self.send(f"{tag} OK [{access}] opened")
                 continue
             elif cmd == "FETCH":
                 # The initial recent history page is bounded by a sequence number.
                 start = int(args[0].split(":")[0])
-                self.send(f"* {start} FETCH (UID {start})")
+                if "ENVELOPE" in line.decode().upper():
+                    self.send(f'* {start} FETCH (UID {start} FLAGS () ENVELOPE (NIL "Header" NIL NIL NIL NIL NIL NIL NIL "<first@example.invalid>"))')
+                else:
+                    self.send(f"* {start} FETCH (UID {start})")
+            elif cmd == "UID" and args[0] == "STORE":
+                self.server.stored = args
             elif cmd == "UID" and args[0] == "FETCH":
                 first, _, last = args[1].partition(":")
                 for uid, body in enumerate(selected, 1):
@@ -131,7 +141,9 @@ class Session(socketserver.StreamRequestHandler):
                     minimum = min(int(first), len(selected)) if last == "*" else int(first)
                     if uid < minimum or (last != "*" and uid > int(last or first)):
                         continue
-                    if "RFC822.SIZE" in line.decode().upper():
+                    if "ENVELOPE" in line.decode().upper():
+                        self.send(f'* {uid} FETCH (UID {uid} ENVELOPE (NIL "Header" NIL NIL NIL NIL NIL NIL NIL "<first@example.invalid>"))')
+                    elif "RFC822.SIZE" in line.decode().upper():
                         self.send(f"* {uid} FETCH (UID {uid} RFC822.SIZE {len(body)})")
                     else:
                         self.send(f"* {uid} FETCH (UID {uid} BODY[] {{{len(body)}}}")
@@ -192,15 +204,17 @@ def exercise(root, peers, cert, folders, sends):
         app.call("configure_mail", reader="imap", sender="none", imap=imap)
         app.call("test_mail")
         app.call("set_delivery", live=True, confirm=OWNER, expected=403)
-        app.call("configure_mail", reader="imap", sender="smtp", imap=imap, smtp=smtp)
+        app.call("configure_mail", verify=True, reader="imap", sender="smtp", imap=imap, smtp=smtp)
         assert not app.call("get_status")["live"]
         assert PASSWORD not in str(app.call("get_status"))
         app.call("test_mail")
         assert app.call("sync_mail")["sentVisible"]
+        assert app.call("get_status")["unread"] == len(folders["INBOX"])
         peers["imap"].outage.set()
         assert not app.call("sync_mail")["sentVisible"]
         peers["imap"].outage.clear()
         assert app.call("sync_mail")["sentVisible"]
+        assert app.call("get_status")["unread"] == len(folders["INBOX"])
         assert not sends
         assert not app.call("search_contacts")
         threads = app.call("search_threads", query="予約")
@@ -208,6 +222,13 @@ def exercise(root, peers, cert, folders, sends):
         thread = threads[0]["thread"]
         conversation = app.call("get_thread", thread=thread)
         assert len(conversation) == 2 and {m["direction"] for m in conversation} == {"inbox", "sent"}, conversation
+        assert any(f["name"]=="INBOX" for f in app.call("refresh_folders"))
+        assert any(f["name"]=="Receipts" for f in app.call("create_folder",name="Receipts"))
+        assert app.call("browse_folder",folder="INBOX")[0]["subject"]=="Header"
+        original = next(m["id"] for m in conversation if m["direction"]=="inbox")
+        app.call("organize",id=original,kind="Read")
+        assert "+FLAGS" in str(peers["imap"].stored)
+        app.call("organize",409,id=original,kind="Move",folder="Receipts")
         assert "hidden" not in str(conversation) and "<p>" not in str(conversation)
         draft = app.call("save_draft", thread=thread, body="Yes, we are open.")
         assert app.call("submit_draft", id=draft["id"])["state"] == "Captured"

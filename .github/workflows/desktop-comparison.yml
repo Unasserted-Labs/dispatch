@@ -1,0 +1,61 @@
+name: Desktop comparison
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/desktop-comparison.yml'
+      - 'src/**'
+      - 'scripts/prepare-frame.py'
+      - 'scripts/publish-standalone.sh'
+      - 'tests/tray-lifetime.py'
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      WEBKIT_DISABLE_DMABUF_RENDERER: '1'
+      LIBGL_ALWAYS_SOFTWARE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install isolated X11 tools and system WebView
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y dbus-daemon xvfb xauth xdotool x11-utils openbox python3-xlib libwebkit2gtk-4.1-0 libnotify4 libnotify-bin
+          dpkg-query -W libwebkit2gtk-4.1-0
+      - uses: actions/checkout@v4
+        with:
+          ref: 9e7a718cd01ab4faba75ea8702a9f402abcc3b4d
+          path: artifacts/baseline
+      - name: Package Photino.NET 4.0.16 and FRAME
+        id: package
+        run: |
+          bash artifacts/baseline/scripts/publish-standalone.sh linux-x64
+          bash scripts/publish-standalone.sh linux-x64
+      - name: Exercise tray-only startup and the in-app close button
+        run: |
+          export PYTHONPATH="$(echo .frame/*/benchmarks)"
+          dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1100x24" bash -c 'openbox & sleep 1; /usr/bin/python3 tests/tray-lifetime.py artifacts/linux-x64/Dispatch'
+      - name: Measure both builds in fresh displays on the same machine
+        if: "!cancelled() && steps.package.outcome == 'success'"
+        shell: bash
+        run: |
+          for LABEL in original frame; do
+            if [[ $LABEL == original ]]; then APP="$PWD/artifacts/baseline/artifacts/linux-x64"; else APP="$PWD/artifacts/linux-x64"; fi
+            export LABEL APP
+            du -sb "$APP"
+            tar -czf - -C "$APP" . | wc -c
+            dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1100x24" bash -c 'openbox & sleep 1; /usr/bin/python3 .frame/*/benchmarks/bench_apps.py dispatch "$APP/Dispatch" "$LABEL"' | tee "artifacts/$LABEL.ndjson"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dispatch-comparison
+          path: artifacts/*.ndjson
+          if-no-files-found: warn

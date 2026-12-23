@@ -38,12 +38,10 @@ public sealed class ProviderCatalog
         Models.Add(id, create);
     }
 
-    internal void RegisterBuiltins(Func<GmailSession> gmail)
+    internal void RegisterBuiltins()
     {
         Reader("imap", "IMAP", "server", c => new ImapReader(c.Server!, c.Email));
         Sender("smtp", "SMTP", "server", c => new SmtpSender(c.Server!, c.Email));
-        Reader("gmail", "Gmail", "gmail", _ => gmail());
-        Sender("gmail", "Gmail", "gmail", _ => gmail());
         AI("scripted", "Scripted AI", "local", _ => new Scripted());
         AI("openai", "OpenAI API", "key", c => new OpenAIProvider(c.Http, c.Model, c.Credential!, false));
         AI("chatgpt", "ChatGPT plan", "chatgpt", c => new OpenAIProvider(c.Http, c.Model, c.Credential!, true));

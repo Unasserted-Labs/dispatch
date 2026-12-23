@@ -2,7 +2,7 @@ using System.Text.RegularExpressions;
 
 namespace Dispatch.Agents;
 
-public sealed record AgentInput(string Instructions, string Task, string Subject, string Body, bool CanReadThread = false, string? History = null);
+public sealed record AgentInput(string Instructions, string Task, string Subject, string Body, bool CanReadThread = false, string? History = null) { public string Reference { get; init; } = ""; }
 
 // A proposal deliberately carries no recipient, credentials, or executable command.
 public sealed record Proposal(string Action, string Body);

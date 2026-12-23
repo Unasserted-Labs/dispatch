@@ -1,0 +1,58 @@
+{"app": "dispatch", "label": "photino-4.0.16", "run": 0, "phase": "environment", "cpu": "INTEL(R) XEON(R) PLATINUM 8573C", "cores": 9, "kernel": "6.18.64", "os": "Debian GNU/Linux 13 (trixie)", "machine": "x86_64", "ticks_per_second": 100, "settle_seconds": 3, "idle_seconds": 5}
+{"app": "dispatch", "label": "photino-4.0.16", "run": 1, "phase": "start", "profile": "fresh", "health_ms": 2973.3, "mapped_ms": 3364.0}
+{"app": "dispatch", "label": "photino-4.0.16", "run": 1, "phase": "active", "cycle": 0, "processes": 4, "unreadable": 0, "tree_stable": true, "pss_kib": 283915, "rss_kib": 431036, "sampled_seconds": 5.01, "cpu_ticks": 5, "cpu_one_core_pct": 0.998}
+{"app": "dispatch", "label": "photino-4.0.16", "run": 1, "phase": "closed", "cycle": 0, "close_ms": 82.5}
+{"app": "dispatch", "label": "photino-4.0.16", "run": 1, "phase": "background", "cycle": 0, "processes": 1, "unreadable": 0, "tree_stable": true, "pss_kib": 142903, "rss_kib": 188628, "sampled_seconds": 5.003, "cpu_ticks": 8, "cpu_one_core_pct": 1.599}
+{"app": "dispatch", "label": "photino-4.0.16", "run": 1, "phase": "reopen", "cycle": 1, "review": true, "mapped_ms": 600.4}
+{"app": "dispatch", "label": "photino-4.0.16", "run": 1, "phase": "expanded", "cycle": 1, "width": 1250}
+{"app": "dispatch", "label": "photino-4.0.16", "run": 1, "phase": "active", "cycle": 1, "processes": 4, "unreadable": 0, "tree_stable": true, "pss_kib": 271783, "rss_kib": 439516, "sampled_seconds": 5.005, "cpu_ticks": 1, "cpu_one_core_pct": 0.2}
+{"app": "dispatch", "label": "photino-4.0.16", "run": 1, "phase": "closed", "cycle": 1, "close_ms": 85.8}
+{"app": "dispatch", "label": "photino-4.0.16", "run": 1, "phase": "background", "cycle": 1, "processes": 1, "unreadable": 0, "tree_stable": true, "pss_kib": 170482, "rss_kib": 197412, "sampled_seconds": 5.001, "cpu_ticks": 2, "cpu_one_core_pct": 0.4}
+{"app": "dispatch", "label": "photino-4.0.16", "run": 1, "phase": "reopen", "cycle": 2, "review": false, "mapped_ms": 400.7}
+{"app": "dispatch", "label": "photino-4.0.16", "run": 1, "phase": "active", "cycle": 2, "processes": 4, "unreadable": 0, "tree_stable": true, "pss_kib": 291763, "rss_kib": 435652, "sampled_seconds": 5.006, "cpu_ticks": 3, "cpu_one_core_pct": 0.599}
+{"app": "dispatch", "label": "photino-4.0.16", "run": 1, "phase": "closed", "cycle": 2, "close_ms": 86.2}
+{"app": "dispatch", "label": "photino-4.0.16", "run": 1, "phase": "background", "cycle": 2, "processes": 1, "unreadable": 0, "tree_stable": true, "pss_kib": 172066, "rss_kib": 199092, "sampled_seconds": 5.006, "cpu_ticks": 3, "cpu_one_core_pct": 0.599}
+{"app": "dispatch", "label": "photino-4.0.16", "run": 1, "phase": "exit", "exit_code": 0, "port_released": true, "shutdown_ms": 233.3}
+{"app": "dispatch", "label": "photino-4.0.16", "run": 2, "phase": "start", "profile": "reused", "health_ms": 2120.3, "mapped_ms": 2458.6}
+{"app": "dispatch", "label": "photino-4.0.16", "run": 2, "phase": "active", "cycle": 0, "processes": 4, "unreadable": 0, "tree_stable": true, "pss_kib": 265054, "rss_kib": 390968, "sampled_seconds": 5.012, "cpu_ticks": 9, "cpu_one_core_pct": 1.796}
+{"app": "dispatch", "label": "photino-4.0.16", "run": 2, "phase": "closed", "cycle": 0, "close_ms": 122.4}
+{"app": "dispatch", "label": "photino-4.0.16", "run": 2, "phase": "background", "cycle": 0, "processes": 1, "unreadable": 0, "tree_stable": true, "pss_kib": 143056, "rss_kib": 157796, "sampled_seconds": 5.002, "cpu_ticks": 7, "cpu_one_core_pct": 1.4}
+{"app": "dispatch", "label": "photino-4.0.16", "run": 2, "phase": "reopen", "cycle": 1, "review": true, "mapped_ms": 655.8}
+{"app": "dispatch", "label": "photino-4.0.16", "run": 2, "phase": "expanded", "cycle": 1, "width": 1250}
+{"app": "dispatch", "label": "photino-4.0.16", "run": 2, "phase": "active", "cycle": 1, "processes": 4, "unreadable": 0, "tree_stable": true, "pss_kib": 258120, "rss_kib": 408464, "sampled_seconds": 5.003, "cpu_ticks": 3, "cpu_one_core_pct": 0.6}
+{"app": "dispatch", "label": "photino-4.0.16", "run": 2, "phase": "closed", "cycle": 1, "close_ms": 74.0}
+{"app": "dispatch", "label": "photino-4.0.16", "run": 2, "phase": "background", "cycle": 1, "processes": 1, "unreadable": 0, "tree_stable": true, "pss_kib": 127484, "rss_kib": 166636, "sampled_seconds": 5.004, "cpu_ticks": 5, "cpu_one_core_pct": 0.999}
+{"app": "dispatch", "label": "photino-4.0.16", "run": 2, "phase": "reopen", "cycle": 2, "review": false, "mapped_ms": 459.3}
+{"app": "dispatch", "label": "photino-4.0.16", "run": 2, "phase": "active", "cycle": 2, "processes": 4, "unreadable": 0, "tree_stable": true, "pss_kib": 276950, "rss_kib": 404072, "sampled_seconds": 5.006, "cpu_ticks": 0, "cpu_one_core_pct": 0.0}
+{"app": "dispatch", "label": "photino-4.0.16", "run": 2, "phase": "closed", "cycle": 2, "close_ms": 73.4}
+{"app": "dispatch", "label": "photino-4.0.16", "run": 2, "phase": "background", "cycle": 2, "processes": 1, "unreadable": 0, "tree_stable": true, "pss_kib": 152749, "rss_kib": 167852, "sampled_seconds": 5.005, "cpu_ticks": 2, "cpu_one_core_pct": 0.4}
+{"app": "dispatch", "label": "photino-4.0.16", "run": 2, "phase": "exit", "exit_code": 0, "port_released": true, "shutdown_ms": 236.7}
+{"app": "dispatch", "label": "frame", "run": 0, "phase": "environment", "cpu": "INTEL(R) XEON(R) PLATINUM 8573C", "cores": 9, "kernel": "6.18.64", "os": "Debian GNU/Linux 13 (trixie)", "machine": "x86_64", "ticks_per_second": 100, "settle_seconds": 3, "idle_seconds": 5}
+{"app": "dispatch", "label": "frame", "run": 1, "phase": "start", "profile": "fresh", "health_ms": 2417.3, "mapped_ms": 3001.7}
+{"app": "dispatch", "label": "frame", "run": 1, "phase": "active", "cycle": 0, "processes": 4, "unreadable": 0, "tree_stable": true, "pss_kib": 290026, "rss_kib": 446920, "sampled_seconds": 5.01, "cpu_ticks": 4, "cpu_one_core_pct": 0.798}
+{"app": "dispatch", "label": "frame", "run": 1, "phase": "closed", "cycle": 0, "close_ms": 136.4}
+{"app": "dispatch", "label": "frame", "run": 1, "phase": "background", "cycle": 0, "processes": 1, "unreadable": 0, "tree_stable": true, "pss_kib": 162283, "rss_kib": 189008, "sampled_seconds": 5.031, "cpu_ticks": 17, "cpu_one_core_pct": 3.379}
+{"app": "dispatch", "label": "frame", "run": 1, "phase": "reopen", "cycle": 1, "review": true, "mapped_ms": 1311.4}
+{"app": "dispatch", "label": "frame", "run": 1, "phase": "expanded", "cycle": 1, "width": 1250}
+{"app": "dispatch", "label": "frame", "run": 1, "phase": "active", "cycle": 1, "processes": 4, "unreadable": 0, "tree_stable": true, "pss_kib": 298027, "rss_kib": 452364, "sampled_seconds": 5.004, "cpu_ticks": 7, "cpu_one_core_pct": 1.399}
+{"app": "dispatch", "label": "frame", "run": 1, "phase": "closed", "cycle": 1, "close_ms": 171.3}
+{"app": "dispatch", "label": "frame", "run": 1, "phase": "background", "cycle": 1, "processes": 1, "unreadable": 0, "tree_stable": true, "pss_kib": 171671, "rss_kib": 198540, "sampled_seconds": 5.004, "cpu_ticks": 12, "cpu_one_core_pct": 2.398}
+{"app": "dispatch", "label": "frame", "run": 1, "phase": "reopen", "cycle": 2, "review": false, "mapped_ms": 678.4}
+{"app": "dispatch", "label": "frame", "run": 1, "phase": "active", "cycle": 2, "processes": 4, "unreadable": 0, "tree_stable": true, "pss_kib": 301981, "rss_kib": 459568, "sampled_seconds": 5.006, "cpu_ticks": 6, "cpu_one_core_pct": 1.199}
+{"app": "dispatch", "label": "frame", "run": 1, "phase": "closed", "cycle": 2, "close_ms": 125.0}
+{"app": "dispatch", "label": "frame", "run": 1, "phase": "background", "cycle": 2, "processes": 1, "unreadable": 0, "tree_stable": true, "pss_kib": 173295, "rss_kib": 200272, "sampled_seconds": 5.011, "cpu_ticks": 4, "cpu_one_core_pct": 0.798}
+{"app": "dispatch", "label": "frame", "run": 1, "phase": "exit", "exit_code": 0, "port_released": true, "shutdown_ms": 303.7}
+{"app": "dispatch", "label": "frame", "run": 2, "phase": "start", "profile": "reused", "health_ms": 3441.6, "mapped_ms": 3914.4}
+{"app": "dispatch", "label": "frame", "run": 2, "phase": "active", "cycle": 0, "processes": 4, "unreadable": 0, "tree_stable": true, "pss_kib": 275474, "rss_kib": 415732, "sampled_seconds": 5.006, "cpu_ticks": 62, "cpu_one_core_pct": 12.385}
+{"app": "dispatch", "label": "frame", "run": 2, "phase": "closed", "cycle": 0, "close_ms": 94.0}
+{"app": "dispatch", "label": "frame", "run": 2, "phase": "background", "cycle": 0, "processes": 1, "unreadable": 0, "tree_stable": true, "pss_kib": 143770, "rss_kib": 158392, "sampled_seconds": 5.01, "cpu_ticks": 9, "cpu_one_core_pct": 1.797}
+{"app": "dispatch", "label": "frame", "run": 2, "phase": "reopen", "cycle": 1, "review": true, "mapped_ms": 733.7}
+{"app": "dispatch", "label": "frame", "run": 2, "phase": "expanded", "cycle": 1, "width": 1250}
+{"app": "dispatch", "label": "frame", "run": 2, "phase": "active", "cycle": 1, "processes": 4, "unreadable": 0, "tree_stable": true, "pss_kib": 284290, "rss_kib": 421568, "sampled_seconds": 5.014, "cpu_ticks": 9, "cpu_one_core_pct": 1.795}
+{"app": "dispatch", "label": "frame", "run": 2, "phase": "closed", "cycle": 1, "close_ms": 187.1}
+{"app": "dispatch", "label": "frame", "run": 2, "phase": "background", "cycle": 1, "processes": 1, "unreadable": 0, "tree_stable": true, "pss_kib": 152651, "rss_kib": 167416, "sampled_seconds": 5.019, "cpu_ticks": 3, "cpu_one_core_pct": 0.598}
+{"app": "dispatch", "label": "frame", "run": 2, "phase": "reopen", "cycle": 2, "review": false, "mapped_ms": 598.0}
+{"app": "dispatch", "label": "frame", "run": 2, "phase": "active", "cycle": 2, "processes": 4, "unreadable": 0, "tree_stable": true, "pss_kib": 287141, "rss_kib": 427996, "sampled_seconds": 5.002, "cpu_ticks": 4, "cpu_one_core_pct": 0.8}
+{"app": "dispatch", "label": "frame", "run": 2, "phase": "closed", "cycle": 2, "close_ms": 180.4}
+{"app": "dispatch", "label": "frame", "run": 2, "phase": "background", "cycle": 2, "processes": 1, "unreadable": 0, "tree_stable": true, "pss_kib": 153899, "rss_kib": 168780, "sampled_seconds": 5.006, "cpu_ticks": 6, "cpu_one_core_pct": 1.199}
+{"app": "dispatch", "label": "frame", "run": 2, "phase": "exit", "exit_code": 0, "port_released": true, "shutdown_ms": 305.8}

@@ -35,7 +35,7 @@ public sealed partial class Mailbox
         else if (thread.Length > 0)
         {
             var source = LastNonDraft(thread) ?? throw new DomainError("Conversation not found.", 404);
-            recipient = Email(source.Direction == "inbox" ? source.Sender : source.Recipient);
+            recipient = Email(source.Direction is "inbox" or "filed" ? source.Sender : source.Recipient);
             if (Text(input, "to") is { Length: > 0 } to && Email(to) != recipient) throw new DomainError("Reply recipient cannot change.", 403);
             subject = Header(source.Subject);
             native = source.Native;
@@ -66,13 +66,14 @@ public sealed partial class Mailbox
         return new { discarded = true };
     }
 
-    async Task<object> Submit(string id, bool automatic, CancellationToken ct, bool confirmedLive)
+    async Task<object> Submit(string id, bool automatic, CancellationToken ct, bool confirmedLive, bool scheduled = false)
     {
         var row = Message(id);
         var thread = row.Thread;
-        if (row.State != "Draft") return new { state = row.State };
+        var expected = scheduled ? "Scheduled" : "Draft";
+        if (row.State != expected) return new { state = row.State };
         if (confirmedLive != Live) throw new DomainError("Delivery mode changed. Review this submission.", 409);
-        if (automatic || caller != null)
+        if (automatic || (caller != null && !CanStart(row)))
         {
             if (row.Parent is not string source || Message(source).Safe == false ||
                 (caller != null && row.Author != caller.Id) ||
@@ -91,7 +92,8 @@ public sealed partial class Mailbox
         // becomes Unknown on restart, never a second submission.
         db.Atomic(() =>
         {
-            if (db.Use(c => c.Messages.Where(m => m.Id == id && m.State == "Draft").ExecuteUpdate(u => u.SetProperty(m => m.State, "Submitting").SetProperty(m => m.Direction, "sent").SetProperty(m => m.At, Now))) != 1) throw new DomainError("Submission already claimed.", 409);
+            if (db.Use(c => c.Messages.Where(m => m.Id == id && m.State == expected).ExecuteUpdate(u => u.SetProperty(m => m.State, "Submitting").SetProperty(m => m.Direction, "sent").SetProperty(m => m.At, Now))) != 1) throw new DomainError("Submission already claimed.", 409);
+            if (scheduled) db.Set("outbox",Plans.Where(x=>x.Id!=id).ToArray());
             db.Log(actor, "submit", Live ? "Submitting live" : "Local capture", thread);
         });
         Submission result;

@@ -29,13 +29,14 @@ import {
 import { Modal } from "./Modal";
 import { ThreadTasks } from "./Tasks";
 import { ContactForm } from "./Contacts";
+import { windowCommand } from "./desktop";
 
 type Compose = {
   mode: "new" | "reply" | "edit" | "simulate";
   message?: Message;
 };
 const peer = (message: Message | Preview) =>
-  message.direction === "inbox" ? message.sender : message.recipient;
+  ["inbox","filed"].includes(message.direction) ? message.sender : message.recipient;
 function Composer({
   mode,
   message,
@@ -125,6 +126,7 @@ function Composer({
   );
 }
 
+import { MessageActions, WorkList } from "./Workspace";
 function Reader({
   thread,
   back,
@@ -219,6 +221,7 @@ function Reader({
                   <small className="pill">{m.state}</small>
                 </div>
                 <div className="prose">{m.body}</div>
+                <MessageActions message={m}/>
                 {m.state === "Unknown" && (
                   <p className="warning">
                     Delivery is uncertain. Check Sent before trying again.
@@ -531,34 +534,24 @@ export function Inbox() {
   );
 }
 
-function windowCommand(message: "expand" | "close") {
-  const bridge = (
-    window as unknown as {
-      external?: { sendMessage?: (message: string) => void };
-    }
-  ).external;
-  if (bridge?.sendMessage) bridge.sendMessage(message);
-  else if (message === "close") window.close();
-}
-
-export function Focused({ expand }: { expand: (thread?: string) => void }) {
-  const { status } = useClient();
+export function Focused({ expand, initial, back }: { expand: (thread?: string) => void; initial?:string; back?:()=>void }) {
+  const { status, report } = useClient();
   const rows = useRows<Preview>("search_threads", { filter: "review" });
   const [selected, select] = useState(
-    new URLSearchParams(location.search).get("thread") || undefined,
+    initial || new URLSearchParams(location.search).get("thread") || undefined,
   );
   const [draft, compose] = useState<Compose>();
   const thread = selected || rows?.[0]?.thread;
   useEffect(() => { if(thread && !selected) select(thread); },[thread, selected]);
   const full = () => {
-    windowCommand("expand");
-    expand(thread);
+    // Let FRAME finish the request against the review URL before changing routes.
+    void windowCommand("expand").then(() => expand(thread)).catch(report);
   };
   return (
     <main className="focused">
       <header className="flex items-center gap-3">
         <img width="26" src="/favicon.svg" alt="" />
-        <strong className="text-xl tracking-tight">Dispatch</strong>
+        {back ? <button onClick={back}>← Overview</button> : <strong className="text-xl tracking-tight">Dispatch</strong>}
         <small className="ml-auto">
           {status.paused
             ? "Paused"
@@ -579,13 +572,16 @@ export function Focused({ expand }: { expand: (thread?: string) => void }) {
         <button
           className="icon-button"
           aria-label="Close"
-          onClick={() => windowCommand("close")}
+          onClick={() => void windowCommand("close").catch(report)}
         >
           <X />
         </button>
       </header>
       {thread ? (
-        <Reader key={thread} thread={thread} compose={compose} back={full} />
+        <div className="focus-body">
+          <WorkList only={thread} open={()=>{}}/>
+          <Reader key={thread} thread={thread} compose={compose} back={full} />
+        </div>
       ) : (
         <Empty title={rows ? "Nothing needs review" : "Opening…"} />
       )}

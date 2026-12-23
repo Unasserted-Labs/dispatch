@@ -70,7 +70,7 @@ public sealed class RemoteOwner
             if(!request.Cookies.TryGetValue(Cookie,out var token)||!sessions.TryGetValue(token,out var expires)||expires<=DateTime.UtcNow)
                 throw new DomainError("Sign in with your Dispatch owner key.",401);
         }
-        if(operation is "gmail_start" or "chatgpt_start" or "create_grant")
+        if(operation is "chatgpt_start" or "create_grant")
             throw new DomainError("Set up OAuth and local MCP grants on the host.",403);
     }
     public void Logout(HttpContext context)

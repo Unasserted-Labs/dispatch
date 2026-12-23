@@ -26,13 +26,13 @@ MailboxWorker.Tick runs once at startup. Sync calls the configured reader, norma
 
 Draft creation and its job reference commit together. Submit atomically claims the draft and commits Submitting before any provider call. Only the thread and its original peer determine the recipient for automatic mail. A lost acknowledgement becomes Unknown. Sent evidence can reconcile it, but there is no blind retry. Restart recovery cancels interrupted reasoning and preserves uncertain delivery for inspection.
 
-One bounded channel coalesces change notifications. Between operations the worker sleeps until the earliest of sync, cleanup, and job due time. Jobs survive process restarts in the database. All four stages share one serialized worker per active mailbox, so a slow provider can delay subsequent work. Use tests/agent.py and InFlightTests.cs to see timing, restarts and revocation during inference.
+One bounded channel coalesces change notifications. Between operations the worker sleeps until the earliest of sync, cleanup, and job due time. Jobs survive process restarts in the database. All four stages share one serialized worker per mailbox, so a slow provider can delay subsequent work. Use tests/agent.py and InFlightTests.cs to see timing, restarts and revocation during inference.
 
 ## 4. Agent execution
 
 MicrosoftAgentRuntime constructs a fresh ChatClientAgent for each task. ProposalClient adapts the existing provider contract to IChatClient, keeping provider-specific billing and structured responses intact. The only function exposed is GetThread. The model may request it once, without specifying any identifiers. Dispatch rechecks the job, limits history to four short messages with the same peer, checks the hourly budget again and lets the framework run one more turn. Replies using this extra context always require review. Preview and text-only models have no history access.
 
-A single agent policy per active mailbox handles immediate, delayed and explicitly delegated jobs. Agent settings contain Markdown instructions. Changing instructions invalidates stale jobs. The model has no tool to send messages. External MCP clients can operate independently of this agent and are constrained by their grants.
+A single agent policy per mailbox handles immediate, delayed and explicitly delegated jobs. Agent settings contain Markdown instructions. Changing instructions invalidates stale jobs. The model has no tool to send messages. External MCP clients can operate independently of this agent and are constrained by their grants.
 
 ## 5–6. Studio UI and expanded workspace
 
@@ -42,9 +42,19 @@ To verify, run the Vite production build, embed it in the Release API with -p:Di
 
 ## 7. Desktop
 
-Packaged Dispatch starts the host and opens Photino. Use --browser for the system browser or --no-browser for a local headless owner process. The tray menu opens the inbox, opens /focus/review for the most recent pending conversation, or quits the host. Alerts contain no sender or content. Opening a window issues a fresh one-minute pairing secret on a private stdin pipe. Closing a window leaves ASP.NET and mail processing alive. The native bridge recognizes only expand and close. Use the browser for OAuth if a provider disallows embedded sign-in.
+The host owns ASP.NET Core, mailbox processing and a FRAME tray. A desktop launch opens the full inbox. Use `--background` to start with just the tray, `--browser` for the system browser or `--no-browser` for a local headless process. The primary tray click opens `/overview` when the workspace is closed. The menu opens Inbox, opens `/focus/review` in a small window or quits the host. Notifications contain no sender or message text. The host keeps working after the last window closes. Quit from the tray to stop all children and release the port.
 
-Windows requires WebView2. Linux needs WebKitGTK 4.1, GTK 3, libnotify.so.4, a graphical desktop with legacy status icons and notify-send for notifications. On Ubuntu install libwebkit2gtk-4.1-0, libnotify4 and libnotify-bin. macOS uses WebKit and an AppKit status menu via osascript. On desktops without a tray, stop the host from its terminal. Test Linux with xvfb-run -a bash tests/desktop-smoke.sh /path/to/Dispatch.
+Each window runs its own FRAME loop in a child. The parent gives it a one-minute pairing capability on private standard input and keeps the pipe open. EOF signals shutdown, including after an owner crash. Opening a window costs another process, but closing it releases the WebView as well as its native caches. Separate processes also keep GTK's tray and WebView event loops independent.
+
+The embedded UI and `/frame.js` come from the same loopback listener. The bridge accepts `mounted`, `compact`, `focusTask`, `expand` and `close`. The first acknowledges an authenticated React render. Expanding resizes the original window before React changes routes. The WebView cannot navigate to an arbitrary host. The only external popup destination is the exact ChatGPT usage page. OAuth starts and finishes in the same paired browser because the callback checks an HTTP-only state cookie. Use the private `DispatchMailboxV1/owner-launch.txt` link on this computer. The browser launcher passes a private HTML redirect filename to the operating system to keep the secret out of process arguments. The app removes both launch files on browser pairing. No bridge command reads cookies or provider credentials.
+
+On Windows the SDK creates a GUI apphost, `DispatchDesktop.exe`, and a console apphost, `Dispatch.exe`, for the same self-contained application directory. The former also handles `--background` without a terminal. The latter retains interactive CLI and redirected MCP stdio. Generated grants point to the console executable.
+
+Windows requires WebView2. Linux needs WebKitGTK 4.1, GTK 3, libnotify.so.4, a graphical desktop with legacy status icons and notify-send for notifications. On Ubuntu install libwebkit2gtk-4.1-0, libnotify4 and libnotify-bin. macOS uses WebKit and an AppKit status menu via osascript. Without a usable tray the last close stops the owner. The Linux crash test runs with an isolated XEmbed panel in CI.
+
+DesktopSession elects one owner before the mailbox or launch files are touched. Reopening an active role requests focus. Background duplicates exit silently. On Windows the tray offers **Start with Windows** for the packaged GUI launcher, disabled until selected. Fixed lifecycle events rotate under `%LOCALAPPDATA%/UnassertedLabs.Dispatch.Desktop/logs`. The GUI suppresses console logging. Headless and MCP entry points bypass the desktop session.
+
+Only FRAME selects the provider. To test a compatible replacement set FRAME_REVISION to its full commit and FrameVersion to its matching package version before preparing and building. CI also publishes the renderer with a simulated document backend and verifies the mounted reply without any production provider files.
 
 ## 8. Remote owner
 
@@ -52,4 +62,6 @@ RemoteOwner adds an opt-in second listener with HTTPS, an exact origin and a pri
 
 ## 9. Distribution
 
-The publish scripts compile the React app, embed the dist directory in the API and produce a self-contained executable. Native tray and webview dependencies still come from the operating system. GitHub Actions runs the contract and browser suites, publishes platform ZIP files, and exercises a real Linux window, PostgreSQL database and HTTPS container. The macOS job runs the headless executable. Verify native menus, OAuth and notifications with a test account and the target OS before distribution.
+From a clean checkout use `python scripts/prepare-frame.py` before direct dotnet commands. Git fetches the pinned commit of [FRAME](https://github.com/Unasserted-Labs/frame/pull/1) and builds a repository-local package feed under `.frame`. NuGet maps the FRAME packages to this feed. The run and publish scripts automate that step. Move a modified checkout aside before retrying. The Dockerfile uses `DispatchHeadless=true` to exclude all GUI projects and packages and needs no FRAME checkout.
+
+The publish scripts build React and embed the output in the self-contained application. Native tray and webview dependencies still come from the operating system. GitHub Actions runs the contract and browser suites, publishes platform ZIP files, and exercises a real Linux window, PostgreSQL database and HTTPS container. The macOS job runs the headless executable. Verify native menus, OAuth and notifications with a test account and the target OS before distribution.

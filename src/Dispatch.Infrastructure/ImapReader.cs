@@ -6,7 +6,7 @@ using MailKit.Security;
 
 namespace Dispatch.Mail;
 
-public sealed class ImapReader(MailServer server, string identity) : IMailReader
+public sealed partial class ImapReader(MailServer server, string identity) : IMailReader
 {
     const int PageSize = 20;
     const int InitialHistory = 50;
@@ -26,6 +26,15 @@ public sealed class ImapReader(MailServer server, string identity) : IMailReader
         catch { client.Dispose(); throw; }
     }
 
+    Task<IMailFolder> SentFolder(ImapClient client, CancellationToken ct)
+    {
+        if (server.SentFolder == "[Gmail]/Sent Mail" &&
+            (client.Capabilities & (ImapCapabilities.SpecialUse | ImapCapabilities.XList)) != 0 &&
+            client.GetFolder(SpecialFolder.Sent) is { } sent)
+            return Task.FromResult(sent);
+        return client.GetFolderAsync(server.SentFolder, ct);
+    }
+
     public async Task<string> Identify(CancellationToken ct)
     {
         using var client = await Connect(ct);
@@ -40,6 +49,9 @@ public sealed class ImapReader(MailServer server, string identity) : IMailReader
         var cursors = string.IsNullOrEmpty(checkpoint) ? null : JsonSerializer.Deserialize<Checkpoint>(checkpoint);
         using var client = await Connect(ct);
         var messages = new List<Letter>();
+        int? unread = null;
+        try { await client.Inbox.StatusAsync(StatusItems.Unread, ct); unread = client.Inbox.Unread; }
+        catch (ImapCommandException) { /* Some servers omit STATUS. */ }
         var (inbox, complete) = await Page(client.Inbox, false, cursors?.Inbox, messages, ct);
         var sent = cursors?.Sent;
         var sentVisible = false;
@@ -47,7 +59,7 @@ public sealed class ImapReader(MailServer server, string identity) : IMailReader
         {
             try
             {
-                var folder = await client.GetFolderAsync(server.SentFolder, ct);
+                var folder = await SentFolder(client, ct);
                 var outbound = new List<Letter>();
                 var page = await Page(folder, true, sent, outbound, ct);
                 messages.AddRange(outbound);
@@ -63,7 +75,7 @@ public sealed class ImapReader(MailServer server, string identity) : IMailReader
         }
         await client.DisconnectAsync(true, ct);
         return new(messages.OrderBy(m => m.At).ToArray(), JsonSerializer.Serialize(new Checkpoint(inbox, sent)),
-            complete, sentVisible);
+            complete, sentVisible, unread);
     }
 
     async Task<(Cursor Cursor, bool Complete)> Page(IMailFolder folder, bool sent, Cursor? saved,
@@ -122,7 +134,7 @@ public sealed class ImapReader(MailServer server, string identity) : IMailReader
             return null;
         using var client = await Connect(ct);
         bool sent = parts[1] == "sent";
-        var folder = sent ? await client.GetFolderAsync(server.SentFolder, ct) : client.Inbox;
+        var folder = sent ? await SentFolder(client, ct) : client.Inbox;
         await folder.OpenAsync(FolderAccess.ReadOnly, ct);
         if (folder.UidValidity != validity) return null;
         var items = await folder.FetchAsync(new[] { new UniqueId(uid) }, MessageSummaryItems.UniqueId | MessageSummaryItems.Size, ct);
