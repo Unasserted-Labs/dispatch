@@ -7,6 +7,7 @@ on:
       - 'scripts/prepare-frame.py'
       - 'scripts/publish-standalone.sh'
       - 'tests/tray-lifetime.py'
+      - 'tests/owner-startup.py'
 permissions:
   contents: read
 jobs:
@@ -27,17 +28,21 @@ jobs:
       - name: Install isolated X11 tools and system WebView
         run: |
           sudo apt-get update
-          sudo apt-get install -y dbus-daemon xvfb xauth xdotool x11-utils openbox python3-xlib libwebkit2gtk-4.1-0 libnotify4 libnotify-bin
+          sudo apt-get install -y dbus-daemon xvfb xauth xdotool x11-utils openbox python3-xlib libwebkit2gtk-4.1-dev libnotify-dev pkg-config libnotify-bin
           dpkg-query -W libwebkit2gtk-4.1-0
       - uses: actions/checkout@v4
         with:
-          ref: 9e7a718cd01ab4faba75ea8702a9f402abcc3b4d
+          ref: c42c47385d0249f7e17602501cd1cf1ef8bbccae
           path: artifacts/baseline
-      - name: Package Photino.NET 4.0.16 and FRAME
+      - name: Package main and the native flyout build
         id: package
         run: |
           bash artifacts/baseline/scripts/publish-standalone.sh linux-x64
           bash scripts/publish-standalone.sh linux-x64
+      - name: Compare local service startup independently of the renderer
+        run: |
+          python3 tests/owner-startup.py artifacts/baseline/artifacts/linux-x64/Dispatch artifacts/linux-x64/Dispatch > artifacts/owner.ndjson
+          tail -4 artifacts/owner.ndjson
       - name: Exercise tray-only startup and the in-app close button
         run: |
           export PYTHONPATH="$(echo .frame/*/benchmarks)"

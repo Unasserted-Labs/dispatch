@@ -46,6 +46,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Install the Linux FRAME build dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libnotify-dev pkg-config
       - run: python scripts/prepare-frame.py
       - name: Install frontend dependencies
         run: npm --prefix src/Dispatch.Web ci --no-audit --no-fund
@@ -62,6 +65,10 @@ jobs:
         run: python tests/aspire-smoke.py
       - name: Exercise provider contracts
         run: dotnet run --project tests/Dispatch.Contracts -c Release --no-build
+      - name: Record fresh and multi-account startup costs
+        run: |
+          dotnet run --project tests/Dispatch.Contracts -c Release --no-build -- --benchmark-startup fresh --sql
+          dotnet run --project tests/Dispatch.Contracts -c Release --no-build -- --benchmark-startup 5 --sql
       - name: Check mailbox, permissions, MCP and unattended operation
         run: python tests/verify.py
       - name: Exercise local SMTP and IMAP over TLS
@@ -134,6 +141,7 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
+      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libnotify-dev pkg-config
       - run: python3 scripts/prepare-frame.py
       - run: dotnet build src/Dispatch.Api -c Release
       - run: python tests/verify.py

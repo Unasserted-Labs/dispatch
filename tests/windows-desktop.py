@@ -26,6 +26,10 @@ kernel.WaitForSingleObject.argtypes = [w.HANDLE, w.DWORD]
 kernel.GetExitCodeProcess.argtypes = [w.HANDLE, c.POINTER(w.DWORD)]
 user.FindWindowW.argtypes = [w.LPCWSTR, w.LPCWSTR]
 user.FindWindowW.restype = w.HWND
+user.GetDlgItem.argtypes = [w.HWND, c.c_int]
+user.GetDlgItem.restype = w.HWND
+user.GetWindowLongW.argtypes = [w.HWND, c.c_int]
+user.GetWindowLongW.restype = w.LONG
 user.GetWindowThreadProcessId.argtypes = [w.HWND, c.POINTER(w.DWORD)]
 user.IsWindowVisible.argtypes = [w.HWND]
 user.GetWindowTextW.argtypes = [w.HWND, w.LPWSTR, c.c_int]
@@ -74,7 +78,7 @@ kernel.Process32FirstW.argtypes = [w.HANDLE, c.POINTER(ProcessEntry)]
 kernel.Process32NextW.argtypes = [w.HANDLE, c.POINTER(ProcessEntry)]
 
 
-def children(pid):
+def children(pid, include_browser=False):
     # Read executable names and parentage only. Never inspect command lines.
     snapshot = kernel.CreateToolhelp32Snapshot(2, 0)  # TH32CS_SNAPPROCESS
     require(snapshot != w.HANDLE(-1).value, "Process snapshot failed")
@@ -85,8 +89,10 @@ def children(pid):
         require(kernel.Process32FirstW(handle, c.byref(entry)), "Empty process snapshot")
         found = set()
         while True:
-            if entry.parent == pid and entry.exe.lower() in ("dispatchdesktop.exe", "dispatch.exe"):
-                found.add(entry.pid)
+            if entry.parent == pid:
+                name = entry.exe.lower()
+                if name in ("dispatchdesktop.exe", "dispatch.exe") or (include_browser and name == "msedgewebview2.exe"):
+                    found.add(entry.pid)
             if not kernel.Process32NextW(handle, c.byref(entry)):
                 require(c.get_last_error() == 18, "Incomplete process snapshot")
                 return found
@@ -123,6 +129,38 @@ def until(host, check, description, timeout=45):
             return result
         time.sleep(.15)
     raise AssertionError("Timed out waiting for " + description)
+
+
+def exercise_flyout(host, owner):
+    def popup():
+        for hwnd, _, title in windows({host.pid}):
+            kind = c.create_unicode_buffer(64)
+            user.GetClassNameW(hwnd, kind, len(kind))
+            if kind.value == "FrameTrayFlyout" and title == "Dispatch":
+                return hwnd
+
+    def select():
+        # Synthetic NOTIFYICON_VERSION_4 keyboard activation. No pairing line
+        # or --window process should exist until an explicit workspace command.
+        require(user.PostMessageW(owner, 0x8001, 0x100020, 0x10401), "Tray selection failed")
+
+    for attempt in range(3):
+        select()
+        hwnd = until(host, popup, "an owner-process native flyout")
+        require(user.GetWindowLongW(hwnd, -20) & 0x40080 == 0x80, "Unexpected app window")
+        require(user.GetWindowLongW(hwnd, -16) & 0x80000000, "Expected a popup")
+        button = until(host, lambda: user.GetDlgItem(hwnd, 101), "Open inbox button")
+        until(host, lambda: user.GetDlgItem(hwnd, 102), "Review next button after snapshot update")
+        require(not children(host.pid, include_browser=True), "Tray activation launched a renderer or browser")
+        if attempt == 0:
+            require(user.PostMessageW(hwnd, 0x100, 27, 0), "Escape failed")
+        elif attempt == 1:
+            select()
+        else:
+            require(user.PostMessageW(button, 0xF5, 0, 0), "Open inbox failed")
+        until(host, lambda: not popup(), "flyout dismissal")
+        if attempt < 2:
+            require(not children(host.pid, include_browser=True), "Unexpected child after dismissal")
 
 
 def close_renderer(host):
@@ -179,8 +217,7 @@ def exercise(executable, root, background):
                     require(not windows({host.pid}) and not children(host.pid),
                             "Background launch opened a window or renderer")
                     time.sleep(.2)
-                # Deliver the Shell_NotifyIcon left-click callback to this host only.
-                require(user.PostMessageW(tray[0][0], 0x8001, 1, 0x202), "Tray activation failed")
+                exercise_flyout(host, tray[0][0])
             before = until(host, lambda: children(host.pid), "first renderer")
             launch_again()
             require(children(host.pid) == before, "Second launch duplicated the renderer")
