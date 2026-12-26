@@ -9,16 +9,12 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.StaticFiles;
 
 #if !DISPATCH_HEADLESS
+using Dispatch.Desktop;
+using Frame;
+
 if (args.Contains("--window"))
 {
-    if(OperatingSystem.IsWindows())
-    {
-        var renderer = new Thread(Dispatch.Desktop.DesktopHost.Render);
-        renderer.SetApartmentState(ApartmentState.STA);
-        renderer.Start();
-        renderer.Join();
-    }
-    else Dispatch.Desktop.DesktopHost.Render();
+    DesktopRenderer.Run();
     return;
 }
 #endif
@@ -31,7 +27,7 @@ if (gui)
     try { await RunHost(args); }
     catch (Exception)
     {
-        Frame.DesktopLog.Write(Dispatch.Desktop.DesktopHost.AppId, Frame.DesktopEvent.StartupFailed);
+        DesktopLog.Write(DesktopHost.AppId, DesktopEvent.StartupFailed);
         Environment.ExitCode = 1;
     }
     return;
@@ -72,14 +68,14 @@ static async Task RunHost(string[] args)
     var background = args.Contains("--background");
     var desktopMode = !noBrowser && !args.Contains("--browser") &&
         (background || args.Contains("--desktop") || assembly.GetName().Name == "Dispatch");
-    using var session = desktopMode ? Frame.DesktopSession.Acquire(Dispatch.Desktop.DesktopHost.AppId, background) : null;
+    using var session = desktopMode ? DesktopSession.Acquire(DesktopHost.AppId, background) : null;
     if (desktopMode && session == null) return;
-    if (desktopMode)
+    if (session != null)
     {
         builder.Logging.ClearProviders();
         // The renderer blocks on its private pipe. No bearer token or navigation
         // is available until the mailbox has recovered and Kestrel is listening.
-        session!.PrepareMain();
+        session.PrepareMain();
         Mark("session");
     }
 #endif
@@ -105,7 +101,7 @@ static async Task RunHost(string[] args)
     builder.Services.AddSingleton<LocalAccess>();
     builder.Services.AddHostedService<MailboxWorker>();
     builder.Services.AddCors(o => o.AddDefaultPolicy(p => p.WithOrigins(uiOrigin).AllowAnyHeader().AllowAnyMethod().AllowCredentials()));
-    var app = builder.Build();
+    await using var app = builder.Build();
     Mark("host");
     var owner = app.Services.GetRequiredService<LocalAccess>();
     var launchUrl = uiOrigin.TrimEnd('/') + "/#pair=" + owner.Bootstrap;
@@ -114,25 +110,8 @@ static async Task RunHost(string[] args)
     // Standalone builds embed the same UI that Vite serves in development.
     var embedded = assembly.GetManifestResourceNames().Where(n => n.StartsWith("DispatchUi/", StringComparison.Ordinal)).ToDictionary(n => n[11..].Replace('\\', '/'), n => n, StringComparer.Ordinal);
 #if !DISPATCH_HEADLESS
-    if (desktopMode)
-    {
-        if (uiOrigin != address || !embedded.ContainsKey("index.html"))
-            throw new InvalidOperationException("Desktop mode requires the embedded UI served by this process.");
-        app.MapGet("/frame.js", () => Results.Text(Frame.FrameScript.Source, "application/javascript"));
-    }
-    var desktop = desktopMode ? new Dispatch.Desktop.DesktopHost(session!, owner.IssueWindow, uiOrigin, app.Lifetime.StopApplication) : null;
-    if (desktop != null && OperatingSystem.IsWindows())
-    {
-        try { desktop.StartTray(); }
-        catch (PlatformNotSupportedException)
-        {
-            app.Logger.LogError("Tray unavailable. Use --no-browser for a headless worker.");
-            Environment.ExitCode = 1;
-            await app.DisposeAsync();
-            return;
-        }
-        Mark("tray");
-    }
+    using var desktop = session == null ? null : new DesktopIntegration(app, session, owner.IssueWindow, uiOrigin, Mark);
+    if (desktop != null && !desktop.TryInitialize(uiOrigin == address && embedded.ContainsKey("index.html"))) return;
 #endif
     // Overlap recovery with route setup. Do not announce health or write the
     // launch capability until the mailbox holds its exclusive lease.
@@ -229,19 +208,11 @@ static async Task RunHost(string[] args)
     Mark("routes");
     var mailbox = await loading;
     Mark("mailbox");
-    if (app.Lifetime.ApplicationStopping.IsCancellationRequested)
-    {
-        await app.DisposeAsync();
-        return;
-    }
+    if (app.Lifetime.ApplicationStopping.IsCancellationRequested) return;
     File.WriteAllText(launchFile, launchUrl);
     if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(launchFile, UnixFileMode.UserRead | UnixFileMode.UserWrite);
 #if !DISPATCH_HEADLESS
-    if (desktop != null)
-    {
-        mailbox.ReviewReady += desktop.Review;
-        if (OperatingSystem.IsWindows()) mailbox.TrayStatusChanged += session!.RefreshFlyout;
-    }
+    desktop?.Attach(mailbox);
 #endif
     app.Lifetime.ApplicationStarted.Register(() =>
     {
@@ -249,22 +220,7 @@ static async Task RunHost(string[] args)
         Console.WriteLine("DISPATCH_READY=" + address);
         Console.WriteLine("Private browser launch link: " + launchFile);
 #if !DISPATCH_HEADLESS
-        if (desktop != null)
-        {
-            try
-            {
-                if (!OperatingSystem.IsWindows()) desktop.StartTray();
-                desktop.Ready(() => mailbox.TrayStatus is { } current
-                    ? new(current.ReviewCount, current.Pending, current.Sync, current.LastSync) : null);
-                Mark("desktop");
-            }
-            catch (PlatformNotSupportedException)
-            {
-                app.Logger.LogError("Tray unavailable. Use --no-browser for a headless worker.");
-                Environment.ExitCode = 1;
-                app.Lifetime.StopApplication();
-            }
-        }
+        if (desktop != null) desktop.Ready();
         else if (!noBrowser)
         {
             // Opening the URL directly can expose the fragment in shell or browser arguments.
@@ -285,5 +241,6 @@ static async Task RunHost(string[] args)
         }
 #endif
     });
-    await app.RunAsync();
+    await app.StartAsync();
+    await app.WaitForShutdownAsync();
 }

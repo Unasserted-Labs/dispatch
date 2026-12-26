@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <FrameVersion Condition="'$(FrameVersion)' == ''">0.1.0-dev.7</FrameVersion>
+    <FrameVersion Condition="'$(FrameVersion)' == ''">0.1.0-dev.8</FrameVersion>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="UnassertedLabs.Frame.Desktop" Version="[$(FrameVersion)]" />
