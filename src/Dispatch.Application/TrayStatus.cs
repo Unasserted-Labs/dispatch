@@ -40,6 +40,9 @@ public sealed partial class Mailbox
         target.snapshot = null;
         selected = target;
         NotifyTray();
+        // The switch can be cancelled while waiting for the previous account's
+        // gate. Do not depend on that request returning status for the new one.
+        if (trayChanged != null && target.workerStarted) target.Wake();
     }
 
     void NotifyTray()

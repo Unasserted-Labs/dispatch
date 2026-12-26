@@ -48,6 +48,7 @@ public sealed class DesktopHost(DesktopSession session, Func<string> issue, stri
             return new("Dispatch is running", "Updating mailbox status…", inbox);
         var heading = status.Review switch
         {
+            0 when status.Pending > 0 => "Pending actions",
             0 => "Nothing to review",
             1 => "1 conversation to review",
             _ => $"{status.Review} conversations to review"

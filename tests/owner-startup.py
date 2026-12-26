@@ -11,7 +11,15 @@ import tempfile
 import time
 
 
-def measure(exe, profile):
+def owner_memory(pid):
+    import psutil
+    process = psutil.Process(pid)
+    if os.name == 'nt':
+        return dict(private_kib=process.memory_info().private // 1024)
+    return dict(pss_kib=process.memory_full_info().pss // 1024)
+
+
+def measure(exe, profile, memory):
     with socket.socket() as s:
         s.bind(('127.0.0.1', 0))
         port = s.getsockname()[1]
@@ -26,12 +34,17 @@ def measure(exe, profile):
             while time.monotonic() - start < 45:
                 if app.poll() is not None:
                     raise RuntimeError(f'Owner exited during startup ({app.returncode})')
-                client = HTTPConnection('127.0.0.1', port, timeout=2)
+                # A refused connection on Windows can take seconds. Bound only the
+                # connect phase so the first successful request can finish normally.
+                client = HTTPConnection('127.0.0.1', port, timeout=.035)
                 try:
+                    client.connect()
+                    client.sock.settimeout(2)
                     client.request('GET', '/health')
                     reply = client.getresponse()
                     if reply.status == 200 and json.load(reply) == {'status': 'ok'}:
-                        return round(1000 * (time.monotonic() - start), 2)
+                        elapsed = round(1000 * (time.monotonic() - start), 2)
+                        return dict(health_ms=elapsed, **(owner_memory(app.pid) if memory else {}))
                 except (OSError, HTTPException):
                     pass
                 finally:
@@ -53,6 +66,7 @@ if __name__ == '__main__':
     parser.add_argument('baseline', type=Path)
     parser.add_argument('candidate', type=Path)
     parser.add_argument('--pairs', type=int, default=6)
+    parser.add_argument('--memory', action='store_true', help='Sample the owner at health (requires psutil)')
     args = parser.parse_args()
     if args.pairs < 2 or args.pairs % 2:
         parser.error('Choose an even number of pairs to balance launch order')
@@ -64,8 +78,8 @@ if __name__ == '__main__':
                 (Path(temp) / build).mkdir()
             for phase in ('fresh', 'restart'):
                 for order, build in enumerate(list(builds)[::1 if pair % 2 == 0 else -1]):
-                    elapsed = measure(builds[build], Path(temp) / build)
-                    row = dict(pair=pair, profile=phase, build=build, order=order, health_ms=elapsed)
+                    result = measure(builds[build], Path(temp) / build, args.memory)
+                    row = dict(pair=pair, profile=phase, build=build, order=order, **result)
                     rows.append(row)
                     print(json.dumps(row), flush=True)
     for phase in ('fresh', 'restart'):
