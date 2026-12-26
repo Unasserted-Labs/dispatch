@@ -6,12 +6,22 @@ on:
       - 'src/**'
       - 'scripts/prepare-frame.py'
       - 'scripts/publish-standalone.sh'
+      - 'scripts/publish-standalone.ps1'
       - 'tests/tray-lifetime.py'
+      - 'tests/owner-startup.py'
 permissions:
   contents: read
 jobs:
   compare:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            app: linux-x64/Dispatch
+          - os: windows-latest
+            app: win-x64/Dispatch.exe
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 18
     env:
       WEBKIT_DISABLE_DMABUF_RENDERER: '1'
@@ -24,26 +34,47 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install psutil==7.2.2
       - name: Install isolated X11 tools and system WebView
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y dbus-daemon xvfb xauth xdotool x11-utils openbox python3-xlib libwebkit2gtk-4.1-0 libnotify4 libnotify-bin
+          sudo apt-get install -y dbus-daemon xvfb xauth xdotool x11-utils openbox python3-xlib libwebkit2gtk-4.1-dev libnotify-dev pkg-config libnotify-bin
           dpkg-query -W libwebkit2gtk-4.1-0
       - uses: actions/checkout@v4
         with:
-          ref: 9e7a718cd01ab4faba75ea8702a9f402abcc3b4d
+          ref: c42c47385d0249f7e17602501cd1cf1ef8bbccae
           path: artifacts/baseline
-      - name: Package Photino.NET 4.0.16 and FRAME
+      - name: Package main and the native flyout build
+        if: runner.os == 'Linux'
         id: package
         run: |
           bash artifacts/baseline/scripts/publish-standalone.sh linux-x64
           bash scripts/publish-standalone.sh linux-x64
+      - name: Package main and the native flyout build on Windows
+        if: runner.os == 'Windows'
+        run: |
+          ./artifacts/baseline/scripts/publish-standalone.ps1 win-x64
+          ./scripts/publish-standalone.ps1 win-x64
+          foreach ($dir in 'artifacts/baseline/artifacts/win-x64', 'artifacts/win-x64') {
+            $size = (Get-ChildItem $dir -Recurse -File | Measure-Object -Property Length -Sum).Sum
+            Write-Host "$dir $size bytes"
+          }
+      - name: Compare local service startup independently of the renderer
+        shell: bash
+        run: |
+          python tests/owner-startup.py artifacts/baseline/artifacts/${{ matrix.app }} artifacts/${{ matrix.app }} --memory > artifacts/owner.ndjson
+          tail -4 artifacts/owner.ndjson
       - name: Exercise tray-only startup and the in-app close button
+        if: runner.os == 'Linux'
         run: |
           export PYTHONPATH="$(echo .frame/*/benchmarks)"
           dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1100x24" bash -c 'openbox & sleep 1; /usr/bin/python3 tests/tray-lifetime.py artifacts/linux-x64/Dispatch'
       - name: Measure both builds in fresh displays on the same machine
-        if: "!cancelled() && steps.package.outcome == 'success'"
+        if: "!cancelled() && runner.os == 'Linux' && steps.package.outcome == 'success'"
         shell: bash
         run: |
           for LABEL in original frame; do
@@ -56,6 +87,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: dispatch-comparison
+          name: dispatch-comparison-${{ runner.os }}
           path: artifacts/*.ndjson
           if-no-files-found: warn

@@ -104,13 +104,17 @@ public sealed partial class Mailbox
     internal async Task TickHere(CancellationToken ct)
     {
         await gate.WaitAsync(ct);
+        var refresh = false;
         try
         {
             actor = "runner";
-            await ReleaseDue(ct);
-            if (Now >= nextCleanup) { Expire(); nextCleanup = Now + 3600000; }
+            workerStarted = true;
+            if (snapshot == null) RefreshTray(); // Available before a slow initial provider poll.
+            refresh = await ReleaseDue(ct);
+            if (Now >= nextCleanup) { refresh = true; Expire(); nextCleanup = Now + 3600000; }
             if (Reader != "none" && Now >= nextPoll)
             {
+                refresh = true;
                 nextPoll = Now + 60000;
                 try { await Sync(ct); }
                 catch (DomainError) { return; }
@@ -118,6 +122,7 @@ public sealed partial class Mailbox
             }
             if (!Running) return;
             if (db.Use(c => c.Jobs.Where(j => j.Status == "Queued" && j.Due <= Now).OrderBy(j => j.Due).Select(j => j.Id).FirstOrDefault()) is not string id) return;
+            refresh = true;
             var mailbox = db;
             try { await ProcessJob(id, ct); }
             catch (Exception error)
@@ -133,7 +138,12 @@ public sealed partial class Mailbox
                 }
             }
         }
-        finally { actor = "owner"; gate.Release(); }
+        finally
+        {
+            actor = "owner";
+            if (refresh) RefreshTray();
+            gate.Release();
+        }
     }
 
     void Hold(string id, string reason, long delay)

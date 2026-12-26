@@ -9,13 +9,12 @@ namespace Dispatch.Application;
 public sealed partial class Mailbox : IDisposable
 {
     readonly string address;
-    readonly DatabaseSettings database;
     readonly IDataProtectionProvider protection;
     string actor = "owner";
     readonly FileStream? lease;
     readonly SemaphoreSlim selection = new(1,1);
     readonly System.Collections.Concurrent.ConcurrentDictionary<string,Mailbox> accounts = new();
-    Mailbox? selected;
+    volatile Mailbox? selected;
     readonly System.Threading.Channels.Channel<Mailbox> registrations =
         System.Threading.Channels.Channel.CreateUnbounded<Mailbox>();
     internal IAsyncEnumerable<Mailbox> Registrations(CancellationToken ct) => registrations.Reader.ReadAllAsync(ct);
@@ -23,32 +22,40 @@ public sealed partial class Mailbox : IDisposable
     Mailbox(Mailbox owner, DispatchStore store)
     {
         address = owner.address;
-        database = owner.database;
+        parent = owner;
         protection = owner.protection;
         providers = owner.providers;
         db = store;
         ReviewReady += () => owner.ReviewReady?.Invoke();
-        RetireGoogleConnection();
-        Expire();
+        InitializeAccount();
     }
     readonly SemaphoreSlim gate = new(1, 1);
     DispatchStore db;
     public Mailbox(string root, IDataProtectionProvider protection, string address, Action<ProviderCatalog>? register = null, DatabaseSettings? database = null)
     {
-        this.database = database ?? DatabaseSettings.Local(root);
         this.address = address;
         providers.RegisterBuiltins();
         register?.Invoke(providers);
         this.protection = protection;
         lease = new(Path.Combine(root, "lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-        db = new DispatchStore(this.database);
-        RetireGoogleConnection();
-        Expire();
+        db = new DispatchStore(database ?? DatabaseSettings.Local(root));
+        InitializeAccount();
         accounts[db.MailboxId] = selected = this;
         foreach (var id in db.Use(c=>c.Accounts.Select(a=>a.MailboxId).ToArray()))
-            if (id!=db.MailboxId) accounts[id]=new Mailbox(this,new DispatchStore(this.database,id,activate:false));
+            if (id!=db.MailboxId) accounts[id]=new Mailbox(this,db.OpenAccount(id,activate:false));
         foreach (var account in accounts.Values) registrations.Writer.TryWrite(account);
     }
+    void InitializeAccount()
+    {
+        if (!db.CreatedAccount) db.Atomic(() =>
+        {
+            RetireGoogleConnection();
+            Expire();
+        });
+        // The first worker tick follows construction and should not repeat retention scans.
+        nextCleanup = Now + 3600000;
+    }
+
     public void Dispose()
     {
         foreach(var box in accounts.Values) if(box!=this) box.Dispose();
@@ -69,15 +76,16 @@ public sealed partial class Mailbox : IDisposable
                 if (Text(request,"mailboxId") != active.db.MailboxId) throw new DomainError("Reload the active mailbox.",409);
                 if (op=="create_mailbox")
                 {
-                    var store = new DispatchStore(database,Id(),Email(Required(input,"email")));
-                    accounts[store.MailboxId] = selected = new Mailbox(this,store);
-                    registrations.Writer.TryWrite(selected);
+                    var store = db.OpenAccount(Id(),Email(Required(input,"email")));
+                    var added = accounts[store.MailboxId] = new Mailbox(this,store);
+                    SelectAccount(added);
+                    registrations.Writer.TryWrite(added);
                 }
                 else
                 {
                     if (!accounts.TryGetValue(Required(input,"mailboxId"),out var target)) throw new DomainError("Mailbox not found.",404);
                     target.db.Activate();
-                    selected = target;
+                    SelectAccount(target);
                 }
                 if (active != selected)
                 {
@@ -85,7 +93,7 @@ public sealed partial class Mailbox : IDisposable
                     try { active.db.Use(c => c.Jobs.Where(j=>j.Status=="Running").ExecuteUpdate(u=>u.SetProperty(j=>j.Status,"Cancelled").SetProperty(j=>j.Result,"Mailbox changed during inference").SetProperty(j=>j.Instruction,""))); }
                     finally { active.gate.Release(); }
                 }
-                active = selected;
+                active = selected!;
                 op = "get_status";
             }
             return await active.ExecuteHere(request,op,input,bearer,ct,response);
@@ -168,6 +176,9 @@ public sealed partial class Mailbox : IDisposable
         {
             caller = null;
             actor = "owner";
+            if (op is "save_draft" or "discard_draft" or "submit_draft" or "schedule_draft" or "cancel_scheduled"
+                or "create_todo" or "complete_todo" or "approve_action" or "resolve_task" or "sync_mail")
+                RefreshTray();
             gate.Release();
             if (op is "create_mailbox" or "select_mailbox" or "capture_inbound" or "assign_task" or "sync_mail" or
                 "configure_mail" or "configure_agent" or "set_pause" or "resume_agent" or "pause_agent" or "set_schedule" or "cancel_task" or "schedule_draft" or "reschedule_email" or "cancel_scheduled")
@@ -175,30 +186,35 @@ public sealed partial class Mailbox : IDisposable
         }
     }
     static long StartOfToday => new DateTimeOffset(DateTime.Today).ToUnixTimeMilliseconds();
-    object Status() => new
+    object Status()
     {
-        mailboxId = db.MailboxId,
-        email = db.Address,
-        unread = db.Get<int?>("unread",null),
-        sentToday = db.Use(c=>c.Messages.Count(x=>x.Direction=="sent" && x.State!="Unknown" && x.State!="Failed" && x.State!="Submitting" && x.At>=StartOfToday)),
-        pending = Pending.Length,
-        live = Live,
-        enabled = Config.Enabled,
-        agentPaused = Config.Paused,
-        autoSend = Config.AutoSend,
-        reviewCount = db.Use(c => c.Messages.Where(m => m.State == "Draft" || m.State == "Unknown" || m.State == "Failed" ||
-            c.Jobs.Any(j => j.Thread == m.Thread && j.Status == "Decision")).Select(m => m.Thread).Distinct().Count()),
-        paused = Paused,
-        ai = Config.Ai,
-        reader = Reader,
-        sender = Sender,
-        setupRequest = db.Get("setupRequest", ""),
-        historyIncomplete = true,
-        days = Days,
-        sync = db.Get("sync", "Not synced"),
-        lastSync = db.Get("lastSync", 0L),
-        mailboxes = caller == null ? db.Use(c => c.Accounts.OrderBy(a => a.Email).Select(a => new { a.MailboxId, a.Email }).ToArray()) : []
-    };
+        var summary = ReadSummary();
+        RefreshTray(summary);
+        var config = Config;
+        return new
+        {
+            mailboxId = db.MailboxId,
+            email = db.Address,
+            unread = db.Get<int?>("unread",null),
+            sentToday = db.Use(c=>c.Messages.Count(x=>x.Direction=="sent" && x.State!="Unknown" && x.State!="Failed" && x.State!="Submitting" && x.At>=StartOfToday)),
+            pending = summary.Pending,
+            live = Live,
+            enabled = config.Enabled,
+            agentPaused = config.Paused,
+            autoSend = config.AutoSend,
+            reviewCount = summary.ReviewCount,
+            paused = Paused,
+            ai = config.Ai,
+            reader = Reader,
+            sender = Sender,
+            setupRequest = db.Get("setupRequest", ""),
+            historyIncomplete = true,
+            days = Days,
+            sync = summary.Sync,
+            lastSync = summary.LastSync,
+            mailboxes = caller == null ? db.Use(c => c.Accounts.OrderBy(a => a.Email).Select(a => new { a.MailboxId, a.Email }).ToArray()) : []
+        };
+    }
     object CaptureInbound(JsonElement input)
     {
         if (Live || Reader != "none") throw new DomainError("Simulate inbound mail only in a local capture mailbox.", 403);
