@@ -38,12 +38,21 @@ public sealed partial class Mailbox : IDisposable
         register?.Invoke(providers);
         this.protection = protection;
         lease = new(Path.Combine(root, "lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-        db = new DispatchStore(database ?? DatabaseSettings.Local(root));
-        InitializeAccount();
-        accounts[db.MailboxId] = selected = this;
-        foreach (var id in db.Use(c=>c.Accounts.Select(a=>a.MailboxId).ToArray()))
-            if (id!=db.MailboxId) accounts[id]=new Mailbox(this,db.OpenAccount(id,activate:false));
-        foreach (var account in accounts.Values) registrations.Writer.TryWrite(account);
+        try
+        {
+            db = new DispatchStore(database ?? DatabaseSettings.Local(root));
+            InitializeAccount();
+            accounts[db.MailboxId] = selected = this;
+            foreach (var id in db.Use(c => c.Accounts.Select(a => a.MailboxId).ToArray()))
+                if (id != db.MailboxId) accounts[id] = new Mailbox(this, db.OpenAccount(id, activate: false));
+            foreach (var account in accounts.Values) registrations.Writer.TryWrite(account);
+        }
+        catch
+        {
+            // A failed constructor never reaches the service container's disposal path.
+            Dispose();
+            throw;
+        }
     }
     void InitializeAccount()
     {
@@ -58,8 +67,13 @@ public sealed partial class Mailbox : IDisposable
 
     public void Dispose()
     {
-        foreach(var box in accounts.Values) if(box!=this) box.Dispose();
-        db.Dispose(); http.Dispose(); lease?.Dispose(); gate.Dispose(); selection.Dispose();
+        foreach (var box in accounts.Values)
+            if (box != this) box.Dispose();
+        db?.Dispose();
+        http.Dispose();
+        lease?.Dispose();
+        gate.Dispose();
+        selection.Dispose();
     }
 
     public async Task<object> Execute(JsonElement request, string? bearer, CancellationToken ct, HttpResponse? response = null)
@@ -84,8 +98,15 @@ public sealed partial class Mailbox : IDisposable
                 else
                 {
                     if (!accounts.TryGetValue(Required(input,"mailboxId"),out var target)) throw new DomainError("Mailbox not found.",404);
-                    target.db.Activate();
-                    SelectAccount(target);
+                    // Selection serializes requests, but the destination worker may
+                    // still own a transaction on its account's store.
+                    await target.gate.WaitAsync(ct);
+                    try
+                    {
+                        target.db.Activate();
+                        SelectAccount(target);
+                    }
+                    finally { target.gate.Release(); }
                 }
                 if (active != selected)
                 {

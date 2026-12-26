@@ -34,6 +34,16 @@ static class TrayStatusTests
             providers => providers.Reader("slow", "Slow fixture", "local", _ => reader), settings);
         try
         {
+            // A configuration error after taking the lease must allow an immediate
+            // retry in this process, without waiting for a file handle finalizer.
+            try
+            {
+                using var invalid = new Mailbox(directory.FullName, new EphemeralDataProtectionProvider(),
+                    "http://127.0.0.1:5288", database: settings with { Provider = "invalid" });
+                throw new Exception("Invalid database provider accepted.");
+            }
+            catch (InvalidOperationException ex) when (ex.Message.Contains("Database:Provider")) { }
+
             using (var box = Open())
             {
                 var id = "";
@@ -44,6 +54,7 @@ static class TrayStatusTests
                 }
 
                 id = (await Call("get_status")).GetProperty("mailboxId").GetString()!;
+                var first = id;
                 Check(box.TrayStatus is null, "A headless mailbox populated tray state.");
                 var updates = new List<MailboxTrayStatus?>();
                 box.TrayStatusChanged += () => updates.Add(box.TrayStatus);
@@ -54,6 +65,12 @@ static class TrayStatusTests
                 updates.Clear();
                 id = (await Call("create_mailbox", new { email = "owner@example.invalid" })).GetProperty("mailboxId").GetString()!;
                 Check(updates is [null, { ReviewCount: 0 }], "Counts carried over between accounts.");
+                var second = id;
+                updates.Clear();
+                id = (await Call("select_mailbox", new { mailboxId = first })).GetProperty("mailboxId").GetString()!;
+                Check(id == first && updates is [null, { ReviewCount: 1 }], "Switching back did not restore the active account.");
+                id = (await Call("select_mailbox", new { mailboxId = second })).GetProperty("mailboxId").GetString()!;
+                Check(id == second && box.TrayStatus?.ReviewCount == 0, "Stale review count after switching accounts.");
                 await Call("configure_mail", new { reader = "slow", sender = "none" });
                 var cached = box.TrayStatus;
                 var poll = Call("sync_mail");
