@@ -56,11 +56,11 @@ The embedded UI and `/frame.js` come from the same loopback listener. The bridge
 
 On Windows the SDK creates a GUI apphost, `DispatchDesktop.exe`, and a console apphost, `Dispatch.exe`, for the same self-contained application directory. The former also handles `--background` without a terminal. The latter retains interactive CLI and redirected MCP stdio. Generated grants point to the console executable.
 
-Windows requires WebView2. Linux needs WebKitGTK 4.1, GTK 3, libnotify.so.4, a graphical desktop with legacy status icons and notify-send for notifications. On Ubuntu install libwebkit2gtk-4.1-0, libnotify4 and libnotify-bin. macOS uses WebKit and an AppKit status menu via osascript. Without a usable tray the last close stops the owner. The Linux crash test runs with an isolated XEmbed panel in CI.
+Windows requires the WebView2 Runtime 122.0.2365.46 or later. Linux needs WebKitGTK 4.1 (2.40 or later), GTK 3, libnotify.so.4, a graphical desktop with legacy status icons and notify-send for notifications. On Ubuntu install libwebkit2gtk-4.1-0, libnotify4 and libnotify-bin. macOS uses WKWebView and an AppKit status menu. Keep the executable `frame_tray` beside `Dispatch`, including for a single-file publish. Without a usable tray the last close stops the owner. The Linux crash test runs with an isolated XEmbed panel in CI.
 
 DesktopSession elects one owner before the mailbox or launch files are touched. Reopening an active role requests focus. Background duplicates exit silently. On Windows the tray offers **Start with Windows** for the packaged GUI launcher, disabled until selected. Fixed lifecycle events rotate under `%LOCALAPPDATA%/UnassertedLabs.Dispatch.Desktop/logs`. The GUI suppresses console logging. Headless and MCP entry points bypass the desktop session.
 
-Only FRAME selects the provider. To test a compatible replacement set FRAME_REVISION to its full commit and FrameVersion to its matching package version before preparing and building. CI also publishes the renderer with a simulated document backend and verifies the mounted reply without any production provider files.
+Linux CI checks out a pinned FRAME revision for the X11 driver, benchmarks and simulated document backend. After testing the packaged application, the verification workflow overrides `FrameVersion` and uses a separate NuGet configuration for the simulated backend. It verifies the renderer’s `mounted` reply without a production WebView.
 
 ## 8. Remote owner
 
@@ -68,8 +68,8 @@ RemoteOwner adds an opt-in second listener with HTTPS, an exact origin and a pri
 
 ## 9. Distribution
 
-From a clean checkout use `python scripts/prepare-frame.py` before direct dotnet commands. Git fetches the pinned commit of [FRAME](https://github.com/Unasserted-Labs/frame/pull/2) and builds a repository-local package feed under `.frame`. NuGet maps the FRAME packages to this feed. The run and publish scripts automate that step. Move a modified checkout aside before retrying. The Dockerfile uses `DispatchHeadless=true` to exclude all GUI projects and packages and needs no FRAME checkout.
+The [desktop project](../src/Dispatch.Desktop/Dispatch.Desktop.csproj) pins `UnassertedLabs.Frame.Desktop` to `0.1.0-preview.1`. Normal restores use NuGet.org. Desktop brings in the core, native host and tray packages. The owner serves `FrameScript.Source` from the restored core package at `/frame.js` so the page and renderer use the same bridge version. The Dockerfile uses `DispatchHeadless=true` to exclude all GUI projects and packages.
 
 Windows and Linux x64 standalone builds use selective ReadyToRun compilation for DISPATCH, FRAME, EF Core and SQLite. This trades some on-disk size for less work before the first request. Linux single-file publishing disables composite compilation to avoid recompiling the entire runtime and optional dependencies. For a comparison build, pass `-p:PublishReadyToRun=false` to `dotnet publish`. Headless server images and development builds keep their normal defaults.
 
-The publish scripts build React and embed the output in the self-contained application. Native tray and webview dependencies still come from the operating system. GitHub Actions runs the contract and browser suites, publishes platform ZIP files, and exercises a real Linux window, PostgreSQL database and HTTPS container. The macOS job runs the headless executable. Verify native menus, OAuth and notifications with a test account and the target OS before distribution.
+The publish scripts build React and embed the output in the self-contained application. Distribute the complete publish directory, including the licenses. GitHub Actions runs the contract and browser suites, publishes Windows and Linux builds, and exercises a real Linux window, PostgreSQL database and HTTPS container. The macOS job is disabled. Verify native menus, OAuth and notifications with a test account and the target OS before distribution.

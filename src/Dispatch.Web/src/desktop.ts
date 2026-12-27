@@ -33,7 +33,7 @@ export async function windowCommand(command: "expand" | "close" | "focusTask" | 
     return;
   }
 
-  // FRAME allows one outstanding command per document.
+  // Wait for the mounted acknowledgment before changing the window.
   await desktopMounted();
   if ((await frame.call(command)) !== "ok")
     throw new Error("The desktop window did not respond. Try again.");

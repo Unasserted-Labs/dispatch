@@ -4,7 +4,7 @@ on:
     paths:
       - '.github/workflows/desktop-comparison.yml'
       - 'src/**'
-      - 'scripts/prepare-frame.py'
+      - 'NuGet.Config'
       - 'scripts/publish-standalone.sh'
       - 'scripts/publish-standalone.ps1'
       - 'tests/tray-lifetime.py'
@@ -38,7 +38,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install psutil==7.2.2
-      - name: Install isolated X11 tools and system WebView
+      - name: Install X11 tools, system WebView and historical build dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
@@ -68,10 +68,19 @@ jobs:
         run: |
           python tests/owner-startup.py artifacts/baseline/artifacts/${{ matrix.app }} artifacts/${{ matrix.app }} --memory > artifacts/owner.ndjson
           tail -4 artifacts/owner.ndjson
+      - name: Check out FRAME's Linux benchmark tools
+        if: runner.os == 'Linux'
+        uses: actions/checkout@v4
+        with:
+          repository: Unasserted-Labs/frame
+          ref: 05ca10535f15da28b92edec408625d7ffe95df85
+          path: .frame/tools
+          sparse-checkout: benchmarks
+          persist-credentials: false
       - name: Exercise tray-only startup and the in-app close button
         if: runner.os == 'Linux'
         run: |
-          export PYTHONPATH="$(echo .frame/*/benchmarks)"
+          export PYTHONPATH="$PWD/.frame/tools/benchmarks"
           dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1100x24" bash -c 'openbox & sleep 1; /usr/bin/python3 tests/tray-lifetime.py artifacts/linux-x64/Dispatch'
       - name: Measure both builds in fresh displays on the same machine
         if: "!cancelled() && runner.os == 'Linux' && steps.package.outcome == 'success'"
@@ -82,7 +91,7 @@ jobs:
             export LABEL APP
             du -sb "$APP"
             tar -czf - -C "$APP" . | wc -c
-            dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1100x24" bash -c 'openbox & sleep 1; /usr/bin/python3 .frame/*/benchmarks/bench_apps.py dispatch "$APP/Dispatch" "$LABEL"' | tee "artifacts/$LABEL.ndjson"
+            dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1100x24" bash -c 'openbox & sleep 1; /usr/bin/python3 .frame/tools/benchmarks/bench_apps.py dispatch "$APP/Dispatch" "$LABEL"' | tee "artifacts/$LABEL.ndjson"
           done
       - uses: actions/upload-artifact@v4
         if: always()

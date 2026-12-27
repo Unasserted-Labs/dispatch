@@ -6,8 +6,8 @@
 
 ## Try the standalone app
 
-1. Choose the successful **Verify DISPATCH** run for the desktop branch or pull request. Download `dispatch-win-x64`, `dispatch-linux-x64` or `dispatch-osx-arm64` from **Artifacts** and extract the ZIP. GitHub may require sign-in. The standalone build includes the .NET runtime and web UI.
-2. On Windows, keep the extracted folder together. Start `DispatchDesktop.exe` for the GUI or `DispatchDesktop.exe --background` for the tray alone. Use `Dispatch.exe` for console commands and MCP. On Linux or macOS, run `chmod +x Dispatch` and then `./Dispatch`. Keep the process running. FRAME opens Inbox by default. Close the window to release the WebView while the tray keeps the mailbox running. On Windows, click the tray for a native status flyout. Right-click for focused review, optional **Start with Windows**, or Quit. Without a tray the last close exits. Use `--browser` for the system browser. See [desktop prerequisites](docs/engineering.md#7-desktop). For a headless launch use `--no-browser` and open the private URL in the printed launch file on this machine.
+1. Choose the successful **Verify DISPATCH** run for the desktop branch or pull request. Download `dispatch-win-x64` or `dispatch-linux-x64` from **Artifacts** and extract the ZIP. GitHub may require sign-in. The standalone build includes the .NET runtime and web UI. For macOS, [build locally](#develop).
+2. Keep the extracted folder together. On Windows, start `DispatchDesktop.exe` for the GUI or `DispatchDesktop.exe --background` for the tray alone. Use `Dispatch.exe` for console commands and MCP. On Linux, run `chmod +x Dispatch`. On macOS, run `chmod +x Dispatch frame_tray`. Start either Unix build with `./Dispatch`. Keep the process running. FRAME opens Inbox by default. Close the window to release the WebView while the tray keeps the mailbox running. On Windows, click the tray for a native status flyout. Right-click for focused review, optional **Start with Windows**, or Quit. Without a tray the last close exits. Use `--browser` for the system browser. See [desktop prerequisites](docs/engineering.md#7-desktop). For a headless launch use `--no-browser` and open the private URL in the printed launch file on this machine.
 3. Confirm **Local capture**. Choose **Simulate message** in the empty inbox or **Simulate mail** under filters and add a fictional question. Open the thread, save a reply, then **Capture locally**. Check the result in **Activity**. No external account is needed.
 4. For a real mailbox, use **Settings → Add mailbox** and follow the [mail setup guide](docs/providers.md). Review the address and permissions before choosing live delivery.
 
@@ -35,7 +35,9 @@ Use **Pause** in the top bar to block submissions while sync continues. Pausing 
 
 ## Develop
 
-Use Git, Python 3, the .NET 10 SDK and Node.js 22. The scripts build the pinned FRAME packages locally. On Windows install Visual Studio Desktop development with C++ and a recent Windows SDK. On Ubuntu install a C compiler, pkg-config, libwebkit2gtk-4.1-dev and libnotify-dev. For direct dotnet or Aspire commands, run `python scripts/prepare-frame.py` first. Run `./scripts/run-local.sh` or `.\scripts\run-local.ps1`. The optional Aspire host supports Vite development. Build self-contained packages with `./scripts/publish-standalone.sh linux-x64` or `.\scripts\publish-standalone.ps1 win-x64`.
+Install the .NET 10 SDK and Node.js 22. Run `bash scripts/run-local.sh` or `.\scripts\run-local.ps1`. The .NET SDK restores `UnassertedLabs.Frame.Desktop` and its dependencies from NuGet.org. The optional Aspire host supports Vite development. The integration tests also require Python 3.
+
+Build self-contained packages with `bash scripts/publish-standalone.sh linux-x64` or `.\scripts\publish-standalone.ps1 win-x64`. For macOS, use `bash scripts/publish-standalone.sh osx-arm64` on Apple silicon or substitute `osx-x64` for Intel. See [desktop prerequisites](docs/engineering.md#7-desktop) before launching the app.
 
 Read [how to add a provider](docs/providers.md#contribute-an-adapter) and [run the tests](docs/architecture.md#verification). Keep private accounts, credentials and instructions outside the repository.
 
