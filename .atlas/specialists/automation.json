@@ -1,0 +1,13 @@
+{
+  "id": "automation",
+  "name": "Agent and delivery rules",
+  "description": "Distinguish external clients from background jobs and check what each can do before acting on mail.",
+  "aliases": [],
+  "paths": [
+    "src/Dispatch.Mcp",
+    "src/Dispatch.Agents",
+    "src/Dispatch.Application/MailboxWorker.cs",
+    "src/Dispatch.Application/Grants.cs",
+    "src/Dispatch.Application/Outbox.cs"
+  ]
+}

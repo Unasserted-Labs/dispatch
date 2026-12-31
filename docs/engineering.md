@@ -8,7 +8,7 @@ Start at Dispatch.Api/Program.cs. The HTTP owner endpoint and the MCP stdio brid
 
 The default database is DispatchMailboxV1/dispatch.sqlite under the configured data directory. New installations need no database service. Keep this directory private. Message bodies are stored as plain text. Protect the data protection keys alongside backups. The older per-mailbox SQLite preview files are separate and are not imported automatically. Switching providers selects another store and does not transfer data.
 
-To use PostgreSQL set Database__Provider=PostgreSQL and supply Database__ConnectionString via the host's secret configuration. Use a dedicated database and a role that can migrate its schema. Run one host per database, with a persistent private data directory. Only the selected mailbox runs. Account metadata and the current selection are in Accounts. Global query filters scope every other entity to a mailbox, including credentials and work. Each short operation uses a fresh context. Atomic groups reuse a context until commit. Sequence is the deterministic tie-breaker for messages with identical timestamps.
+To use PostgreSQL set Database__Provider=PostgreSQL and supply Database__ConnectionString via the host's secret configuration. Use a dedicated database and a role that can migrate its schema. Run one host per database, with a persistent private data directory. The selection controls foreground commands and MCP access. Each mailbox retains its own worker. Account metadata and the current selection are in Accounts. Global query filters scope every other entity to a mailbox, including credentials and work. Each short operation uses a fresh context. Atomic groups reuse a context until commit. Sequence is the deterministic tie-breaker for messages with identical timestamps.
 
 From src/Dispatch.Persistence with dotnet-ef 10 installed, generate both migration sets on each schema change (Bash).
 
@@ -22,7 +22,7 @@ Run python tests/verify.py after a Release build. Repeat with DISPATCH_TEST_POST
 
 ## 3. Worker loop
 
-MailboxWorker.Tick runs once at startup. Sync calls the configured reader, normalizes messages and stores each page with its checkpoint. Import checks duplicates and restrictions before Trigger queues inbound or scheduled work. The worker takes a due job, checks the current grants and conversation, claims the queued row and releases the mailbox gate during inference. It checks everything again after inference. A changed thread, mailbox, policy, pause or revoked grant can still block execution.
+MailboxWorker starts a Run loop for each account. It calls TickHere before waiting for more work. Sync calls the configured reader, normalizes messages and stores each page with its checkpoint. Import checks duplicates and restrictions before Trigger queues inbound or scheduled work. The worker takes a due job, checks the current grants and conversation, claims the queued row and releases the mailbox gate during inference. It checks everything again after inference. A changed thread, mailbox, policy, pause or revoked grant can still block execution.
 
 Draft creation and its job reference commit together. Submit atomically claims the draft and commits Submitting before any provider call. Only the thread and its original peer determine the recipient for automatic mail. A lost acknowledgement becomes Unknown. Sent evidence can reconcile it, but there is no blind retry. Restart recovery cancels interrupted reasoning and preserves uncertain delivery for inspection.
 
@@ -42,7 +42,7 @@ To verify, run the Vite production build, embed it in the Release API with -p:Di
 
 ## 7. Desktop
 
-The host owns ASP.NET Core, mailbox processing and a FRAME tray. A desktop launch opens the full inbox. Use `--background` to start with just the tray, `--browser` for the system browser or `--no-browser` for a local headless process. On Windows, primary activation toggles an icon-anchored native flyout on the tray thread. The Linux fallback opens `/overview` when the workspace is closed. The menu opens Inbox, opens `/focus/review` in a small window or quits the host. Notifications contain no sender or message text. The host keeps working after the last window closes. Quit from the tray to stop all children and release the port.
+The host owns ASP.NET Core, mailbox processing and a FRAME tray. A desktop launch opens the full inbox. Use `--background` to start with just the tray, `--browser` for the system browser or `--no-browser` for a local headless process. On Windows, primary activation toggles an icon-anchored native flyout on the tray thread. The Linux and macOS fallback opens `/overview` when the workspace is closed. The menu opens Inbox, opens `/focus/review` in a small window or quits the host. Notifications contain no sender or message text. The host keeps working after the last window closes. Quit from the tray to stop all children and release the port.
 
 The API composes the service and FRAME session in `Program.cs`. `DesktopIntegration` wires mailbox events to the tray, hands over a read-only snapshot when the listener is ready and detaches those handlers before disposal. `Dispatch.Desktop` contains the resident tray presenter (`DesktopHost`) and isolated process entry point (`DesktopRenderer`). It has no reference to the mailbox or persistence projects.
 
