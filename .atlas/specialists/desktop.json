@@ -1,0 +1,11 @@
+{
+  "id": "desktop",
+  "name": "Desktop experience",
+  "description": "Choose the right window, tray or background behavior without tying mail processing to a renderer.",
+  "aliases": [],
+  "paths": [
+    "src/Dispatch.Desktop",
+    "src/Dispatch.Web",
+    "docs/engineering.md"
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "id": "mailbox",
+  "name": "Mailbox and providers",
+  "description": "Keep mail, contacts, provider connections and storage scoped to the mailbox.",
+  "aliases": [],
+  "paths": [
+    "src/Dispatch.Application",
+    "src/Dispatch.Infrastructure",
+    "src/Dispatch.Persistence",
+    "docs/providers.md",
+    "docs/server.md"
+  ]
+}
