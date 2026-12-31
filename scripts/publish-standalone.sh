@@ -7,7 +7,6 @@ case "$runtime_id" in
   linux-x64|win-x64|osx-arm64|osx-x64) ;;
   *) echo 'Supported runtime IDs: linux-x64, win-x64, osx-arm64, osx-x64.' >&2; exit 2 ;;
 esac
-python3 scripts/prepare-frame.py
 npm --prefix src/Dispatch.Web ci --no-audit --no-fund
 npm --prefix src/Dispatch.Web run build
 dotnet publish src/Dispatch.Api/Dispatch.Api.csproj -c Release -r "$runtime_id" \

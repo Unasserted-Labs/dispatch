@@ -79,12 +79,23 @@ public sealed record DatabaseSettings(string Provider, string ConnectionString) 
     public static DatabaseSettings Local(string root) => new("SQLite",
         new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder { DataSource = Path.Combine(root, "dispatch.sqlite"), Pooling = false }.ToString());
 
-    public DispatchDbContext CreateDbContext() => Provider.ToLowerInvariant() switch
+    public DispatchDbContext CreateDbContext() => CreateFactory()();
+
+    // Reuse immutable provider options within one owner. Each operation still gets an
+    // independent context with its own mailbox filter and transaction.
+    internal Func<DispatchDbContext> CreateFactory()
     {
-        "sqlite" => new SqliteContext(new DbContextOptionsBuilder<SqliteContext>().UseSqlite(ConnectionString).Options),
-        "postgresql" => new PostgresContext(new DbContextOptionsBuilder<PostgresContext>().UseNpgsql(ConnectionString).Options),
-        _ => throw new InvalidOperationException("Database:Provider must be SQLite or PostgreSQL.")
-    };
+        switch (Provider.ToLowerInvariant())
+        {
+            case "sqlite":
+                var sqlite = new DbContextOptionsBuilder<SqliteContext>().UseSqlite(ConnectionString).Options;
+                return () => new SqliteContext(sqlite);
+            case "postgresql":
+                var postgres = new DbContextOptionsBuilder<PostgresContext>().UseNpgsql(ConnectionString).Options;
+                return () => new PostgresContext(postgres);
+            default: throw new InvalidOperationException("Database:Provider must be SQLite or PostgreSQL.");
+        }
+    }
 }
 
 public sealed class SqliteDesign : Microsoft.EntityFrameworkCore.Design.IDesignTimeDbContextFactory<SqliteContext>

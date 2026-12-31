@@ -5,7 +5,7 @@
   "kind": "decision",
   "scope": "Desktop dependencies",
   "title": "Keep the native host replaceable behind FRAME",
-  "evidence": "Owner FRAME direction, 2026-12-22. f9861f4, 98f1a3c and b2edbdc. See scripts/prepare-frame.py and src/Dispatch.Desktop/Dispatch.Desktop.csproj at c42c473. Compare PR #10 at 90f1ef9 and 396bb72.",
+  "evidence": "Owner FRAME direction, 2026-12-22. f9861f4, 98f1a3c and b2edbdc. Compare scripts/prepare-frame.py at c42c473 with NuGet.Config, src/Dispatch.Desktop/Dispatch.Desktop.csproj and src/Dispatch.Web/src/desktop.ts at 396bb72. See docs/engineering.md.",
   "origin": "conversation",
   "specialists": [
     "desktop"
@@ -15,11 +15,6 @@
 
 DISPATCH owns the mail workflow and web UI. Keep native tray and window behavior behind FRAME so a change in WebView implementation can stay out of mailbox code.
 
-On main at c42c473 the preparation script builds a local feed from FRAME commit 227ab53. The desktop project requests version 0.1.0-dev.6. Check the script and project together when changing versions. A pull request description can lag the code.
+Use the effective FrameVersion in the desktop project. DISPATCH restores 0.1.0-preview.1 from NuGet.org. The local feed built from 227ab53 and the single pending call limit belonged to 0.1.0-dev.6. The bridge still looks like window.frameDesktop, so its name alone cannot identify the behavior.
 
-The native Windows tray flyout and NuGet restore of FRAME 0.1.0-preview.1 are in PR #10, outside that baseline. Check the target revision before depending on either.
-
-Match .atlas/dependencies/frame.md to the effective FrameVersion. Use the dev.6
-copy for 227ab53. When moving to preview.1, replace it with the integration
-copy for that release in the same change. The bridge behavior differs even
-though both versions expose window.frameDesktop.
+Update .atlas/dependencies/frame.md from the matching FRAME export when changing versions. Serve FrameScript.Source from the matching package. Keep window commands ordered after mounted for UI readiness even when multiple calls can be pending.

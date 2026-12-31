@@ -48,9 +48,9 @@ public sealed partial class Mailbox
         db.Log(actor,"schedule",reason,plan.Thread);
     });
 
-    async Task ReleaseDue(CancellationToken ct)
+    async Task<bool> ReleaseDue(CancellationToken ct)
     {
-        if (Paused || Plans.FirstOrDefault() is not { } plan || plan.Due > Now) return;
+        if (Paused || Plans.FirstOrDefault() is not { } plan || plan.Due > Now) return false;
         var previous = actor;
         try
         {
@@ -76,5 +76,6 @@ public sealed partial class Mailbox
             ReviewReady?.Invoke();
         }
         finally { caller=null; actor=previous; }
+        return true;
     }
 }

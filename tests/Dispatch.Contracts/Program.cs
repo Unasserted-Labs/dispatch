@@ -5,8 +5,15 @@ using Dispatch.Domain;
 using Dispatch.Mail;
 using Microsoft.AspNetCore.DataProtection;
 
+if (args is ["--benchmark-startup", ..])
+{
+    await StartupBenchmark.Run(args);
+    return;
+}
+
 await RuntimeTests.Run();
 await AdapterTests.Run();
+await TrayStatusTests.Run();
 await InFlightTests.Run();
 await OpenAITests.Run();
 Console.WriteLine("PASS independent provider registrations, OpenAI protocol tests");

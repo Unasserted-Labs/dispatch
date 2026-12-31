@@ -1,6 +1,6 @@
 # Dispatch architecture
 
-One .NET process owns the active mailbox. The React app uses a paired browser session. The stdio MCP server uses a revocable bearer token and forwards typed operations to the same local command handler. A hosted worker polls mail and processes due jobs even when both clients are closed. Shutdown stops work until the next launch.
+One .NET process owns the mailboxes. The React app uses a paired browser session. The stdio MCP server uses a revocable bearer token and forwards typed operations to the same local command handler. A worker for each account polls mail and processes due jobs even when both clients are closed. Shutdown stops work until the next launch.
 
 ## Local state
 
@@ -8,7 +8,7 @@ The default root is the operating system’s local application data directory un
 
 The root contains a process lock, protection keys and, by default, a shared SQLite database with mailbox-scoped EF Core queries. The temporary launch link pairs one browser and is deleted after use. A restart requires a fresh link. Treat that file as a credential. Mail history, instructions and drafts are local plaintext. Provider secrets use Data Protection. Only a hash of each MCP token is retained.
 
-The owner creates an account with a fixed email address. To change identities, create a fresh mailbox. Commands from an old tab must match the active mailbox ID. Switching accounts retires the old provider sessions and prevents unfinished work from applying to the new store. Automatic mail polling runs about once a minute and continues when submissions are paused.
+The owner creates an account with a fixed email address. To change identities, create a fresh mailbox. Commands from an old tab must match the active mailbox ID. Switching accounts cancels the previous selection’s running inference. Queued jobs and scheduled deliveries stay with their original mailbox and can still run. Automatic mail polling runs about once a minute and continues when submissions are paused.
 
 ## Commands and permissions
 
