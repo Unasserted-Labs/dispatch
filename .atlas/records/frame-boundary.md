@@ -18,3 +18,8 @@ DISPATCH owns the mail workflow and web UI. Keep native tray and window behavior
 On main at c42c473 the preparation script builds a local feed from FRAME commit 227ab53. The desktop project requests version 0.1.0-dev.6. Check the script and project together when changing versions. A pull request description can lag the code.
 
 The native Windows tray flyout and NuGet restore of FRAME 0.1.0-preview.1 are in PR #10, outside that baseline. Check the target revision before depending on either.
+
+Match .atlas/dependencies/frame.md to the effective FrameVersion. Use the dev.6
+copy for 227ab53. When moving to preview.1, replace it with the integration
+copy for that release in the same change. The bridge behavior differs even
+though both versions expose window.frameDesktop.
