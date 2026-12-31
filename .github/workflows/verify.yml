@@ -201,3 +201,25 @@ jobs:
             -e Server__CertificatePassword=fixture -e Server__KeyFile=/keys/owner.key dispatch
           curl -fsS --retry 15 --retry-delay 2 --retry-all-errors --cacert server.crt https://localhost:8443/health || { docker logs dispatch-ci; exit 1; }
           curl -fsS --cacert server.crt https://localhost:8443/ | grep 'id="root"'
+
+  release:
+    name: Publish verified DISPATCH beta
+    needs: [verify, postgres, container]
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      github.repository == 'Unasserted-Labs/dispatch' &&
+      startsWith(github.event.head_commit.message, 'Release DISPATCH v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify the two standalone archives and publish the exact main commit
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/release-beta.sh
